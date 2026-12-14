@@ -5,14 +5,20 @@ enum Scope: String, CaseIterable {
     case all = "전체", recovery = "다시 찾기", same = "같은 앱"
 }
 
-enum Page { case welcome, deck, guide }
-struct SavedGroup {
-    var ids: [UUID]
-    var screenID: UInt32
-    var layout: GroupLayout
-}
-
+enum Page { case welcome, deck, guide, settings, library, nameSet }
 final class DeckModel: ObservableObject {
+    let testing = CommandLine.arguments.contains("--check") || CommandLine.arguments.contains("--render-demo")
+    @Published var prefs: Preferences
+    @Published var login = LoginState.off
+    @Published var loginBusy = false
+    @Published var loginError = ""
+    var settingsReturn: Page = .deck
+    init() {
+        let values = testing ? Preferences() : Preferences.read(.standard)
+        prefs = values
+        gap = CGFloat(values.gap)
+        if !testing { savedSets = Shelf.load(.standard) }
+    }
     @Published var page: Page = .welcome
     @Published var demo = false
     @Published var access = false
@@ -29,11 +35,16 @@ final class DeckModel: ObservableObject {
     @Published var busy = false
     @Published var loading = false
     @Published var undoStack = [[Placement]]()
-    @Published var saved: SavedGroup?
+    @Published var savedSets = [Workset]()
+    @Published var sampleSets = [Workset]()
+    @Published var setID: UUID?
+    @Published var draftName = ""
+    @Published var renaming = false
+    @Published var deleting = false
     @Published var groupLayout = GroupLayout.pair
     @Published var hold = false
     @Published var failedKeys = [String]()
-    @Published var gap: CGFloat = UserDefaults.standard.bool(forKey: "spacing") ? 8 : 0
+    @Published var gap: CGFloat = 0
     var close: () -> Void = {}
     var focus: () -> Void = {}
     var request: () -> Void = {}
@@ -42,7 +53,6 @@ final class DeckModel: ObservableObject {
     private var cache = [WindowItem]()
     private var history = [pid_t]()
     private var sessionUndo = [[Placement]]()
-    private var sessionSaved: SavedGroup?
     private let worker = DispatchQueue(label: "DachsDeck.window", qos: .userInitiated)
     private var requestID = 0
     private var feedbackID = 0
@@ -119,7 +129,7 @@ final class DeckModel: ObservableObject {
         }
         focus()
     }
-    func clearGroup() { marked = []; destination = nil; focus() }
+    func clearGroup() { marked = []; destination = nil; if !demo { gap = CGFloat(prefs.gap) }; focus() }
     func feedback(_ text: String) {
         feedbackID += 1
         let token = feedbackID
@@ -145,8 +155,6 @@ final class DeckModel: ObservableObject {
             cache = []
             rows = []
             undoStack = []
-            saved = nil
-            sessionSaved = nil
             sessionUndo = []
             hold = false
             page = .welcome
@@ -167,22 +175,25 @@ final class DeckModel: ObservableObject {
         selected = nil
         loading = false
         if demo != preview {
-            if preview { sessionUndo = undoStack; sessionSaved = saved; undoStack = []; saved = nil }
+            if preview { sessionUndo = undoStack; undoStack = [] }
             else {
                 undoStack = sessionUndo
-                saved = sessionSaved
-                gap = UserDefaults.standard.bool(forKey: "spacing") ? 8 : 0
+                gap = CGFloat(prefs.gap)
             }
         }
         demo = preview
+        gap = preview ? 0 : CGFloat(prefs.gap)
+        deleting = false
+        renaming = false
+        setID = nil
         if preview {
             page = .deck
             screens = Demo.screens
             mouseScreenID = screens.first?.id
             rows = Demo.items()
+            sampleSets = []
             selected = rows.first?.id
             undoStack = []
-            saved = nil
         } else if access {
             page = .deck
             screens = Display.connected
@@ -197,7 +208,14 @@ final class DeckModel: ObservableObject {
                 selected = rows.first?.id
                 if delta != 0 && (delta < 0 || i != nil) { step(delta) }
             } else { pendingDelta = delta }
-            refresh()
+            // A quick release can use the warm list. Avoid queueing a full AX scan in front of it.
+            if hold && !rows.isEmpty {
+                let version = requestID
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { [weak self] in
+                    guard let self, self.requestID == version, self.page == .deck, !self.busy else { return }
+                    self.refresh()
+                }
+            } else { refresh() }
         } else { page = .welcome }
         focus()
     }
@@ -244,21 +262,32 @@ final class DeckModel: ObservableObject {
     }
 
     func cancel() {
+        requestID += 1
+        loading = false
         commitAfterScan = false
         pendingDelta = 0
         hold = false
         close()
     }
     func goBack() {
-        if page == .guide { page = demo || access ? .deck : .welcome; focus() }
+        if page == .nameSet { page = renaming ? .library : .deck; message = ""; focus() }
+        else if page == .library {
+            if deleting { deleting = false; return }
+            message = ""
+            page = .deck
+            focus()
+        }
+        else if page == .settings { page = settingsReturn; focus() }
+        else if page == .guide { page = demo || access ? .deck : .welcome; focus() }
         else if !query.isEmpty { search("") }
         else if !marked.isEmpty { clearGroup() }
         else { cancel() }
     }
     func toggleGap() {
-        gap = gap == 0 ? 8 : 0
+        let steps: [CGFloat] = [0,4,8,12,16]
+        gap = steps[((steps.firstIndex(of:gap) ?? 0)+1) % steps.count]
         if demo { return }
-        UserDefaults.standard.set(gap > 0, forKey: "spacing")
+        setPreference(\.gap,Int(gap))
     }
     func activate() {
         if multiple { placeGroup(); return }
@@ -267,6 +296,13 @@ final class DeckModel: ObservableObject {
         let moving = destination != nil && destination != row.screen(screens)?.id
         if (needsRescue || moving) && !row.full { transfer(); return }
         run([Placement(window: row, target: row.bounds)], focusOnly: true)
+    }
+    func bringHere(_ row: WindowItem) {
+        guard !row.full else { feedback("전체 화면을 종료한 다음 가져오세요"); return }
+        clearGroup()
+        choose(row)
+        destination = mouseScreenID ?? screens.first?.id
+        arrange(.center)
     }
     func transfer() {
         guard let s = targetDisplay, let row = current else { return }
@@ -287,25 +323,6 @@ final class DeckModel: ObservableObject {
             Placement(window: row, target: tile.frame(in: screen.work, current: row.bounds, gap: gap))
         }
         run(moves)
-    }
-    func save() {
-        guard multiple, let screen = targetDisplay else { return }
-        saved = SavedGroup(ids: marked, screenID: screen.id, layout: groupLayout)
-        feedback("이 조합을 앱 종료 전까지 기억합니다")
-    }
-    func recall() {
-        guard let set = saved else { return }
-        guard set.ids.allSatisfy({ id in rows.contains { $0.id == id } }) else {
-            feedback("저장했던 창 일부가 닫혔거나 현재 목록에 없어요"); return
-        }
-        hold = false
-        query = ""
-        scope = .all
-        marked = set.ids
-        groupLayout = set.layout
-        selected = set.ids.first
-        destination = screens.contains(where: { $0.id == set.screenID }) ? set.screenID : nil
-        feedback("저장한 조합을 불러왔어요. ↩ 키로 배치하세요")
     }
     func undo() {
         guard !busy, let actions = undoStack.last else { return }

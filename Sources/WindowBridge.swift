@@ -31,6 +31,7 @@ struct WindowItem: Identifiable {
     var remembered = false
     var rank = Int.max
     var main = false
+    var bundleID: String? = nil
 
     func screen(_ screens: [Display]) -> Display? { Display.best(for: bounds, in: screens) }
     func lost(_ screens: [Display]) -> Bool { !full && bounds.width > 0 && bounds.height > 0 && screen(screens) == nil }
@@ -54,11 +55,12 @@ struct AppInfo {
     let name: String
     let icon: NSImage?
     let hidden: Bool
+    var bundleID: String? = nil
     static func snapshot() -> [AppInfo] {
         NSWorkspace.shared.runningApplications.compactMap { app in
             guard app.activationPolicy == .regular, !app.isTerminated,
                   app.processIdentifier != getpid() else { return nil }
-            return AppInfo(pid: app.processIdentifier, name: app.localizedName ?? "앱", icon: app.icon, hidden: app.isHidden)
+            return AppInfo(pid: app.processIdentifier, name: app.localizedName ?? "앱", icon: app.icon, hidden: app.isHidden, bundleID: app.bundleIdentifier)
         }
     }
 }
@@ -123,7 +125,7 @@ enum WindowBridge {
         let fallback = index == 0 ? app.name : "\(app.name) · 창 \(index + 1)"
         return WindowItem(pid: app.pid, app: app.name, title: title.isEmpty ? fallback : title,
                           bounds: r ?? .zero, icon: app.icon, ax: w, minimized: mini, hidden: app.hidden,
-                          full: (a[6] as? Bool) == true, main: (a[7] as? Bool) == true)
+                          full: (a[6] as? Bool) == true, main: (a[7] as? Bool) == true, bundleID: app.bundleID)
     }
 
     static func windows(_ app: AppInfo, old: [WindowItem]) -> [WindowItem] {

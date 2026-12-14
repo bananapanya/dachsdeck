@@ -80,9 +80,27 @@ extension DachsDeck {
             check(send(kVK_DownArrow),"advance")
         }
         check(model.group.count == 3 && model.groupLayout == .focus,"group")
-        check(send(kVK_ANSI_S,.command) && model.saved?.ids.count == 3,"save group")
+        check(send(kVK_ANSI_S,.command) && model.page == .nameSet,"name group")
+        model.draftName = "개발"
+        check(send(kVK_Return) && model.library.count == 1,"save group")
+        let set = model.library[0]
+        let encoded = try! JSONEncoder().encode(set)
+        let raw = String(decoding:encoded,as:UTF8.self)
+        check(!model.rows.contains { raw.contains($0.title) } && !raw.contains("live"),"no titles or window handles")
+        let decoded = try! JSONDecoder().decode(Workset.self,from:encoded)
+        check(decoded.live.isEmpty && decoded.valid,"portable data")
+        var changed = Demo.items()
+        check(decoded.resolve(changed).compactMap { $0 }.count == 3,"reconnect across launches")
+        changed[0].title = "different document"
+        check(decoded.resolve(changed)[0] == nil,"do not guess a different title")
+        changed[0].title = model.rows[0].title
+        changed[4].title = changed[0].title
+        check(decoded.resolve(changed)[0] == nil,"ambiguous window")
+        check(set.resolve(model.rows).map { $0?.id } == model.marked.map(Optional.some),"live matches")
+        check(set.target([]) == nil,"removed monitor")
         model.clearGroup()
-        check(send(kVK_ANSI_B,.command) && model.marked.count == 3,"recall")
+        check(send(kVK_ANSI_B,.command) && model.page == .library,"open library")
+        check(send(kVK_Return) && model.marked.count == 3,"recall")
         check(send(kVK_Return) && model.undoStack.count == 1,"apply group")
         check(send(kVK_ANSI_Z,.command) && model.rows.map { $0.bounds } == bounds,"undo")
         model.clearGroup()
@@ -90,15 +108,44 @@ extension DachsDeck {
         check(send(kVK_ANSI_M,.command) && model.current?.screen(screens)?.id == 2,"move display")
         check(send(kVK_RightArrow,.command) && model.current?.bounds.minX == -960,"snap")
         check(model.screens.count == 2 && !Display.connected.isEmpty,"display discovery")
+        check(LoginState(.requiresApproval).requested && !LoginState(.notRegistered).requested,"login approval")
+        check(LoginState(.enabled) == .on && LoginState(.notFound) == .unavailable,"login state")
+        check(send(kVK_ANSI_Comma,.command) && model.page == .settings,"settings")
+        check(send(kVK_Escape) && model.page == .deck,"return from settings")
+        model.bringHere(model.rows[0])
+        check(model.current?.screen(screens)?.id == 1,"bring to pointer")
+        model.openLibrary()
+        model.beginSave(rename:true)
+        model.draftName = "개발용"
+        model.save()
+        check(model.chosenSet?.name == "개발용","rename")
+        model.deleteSet()
+        check(model.deleting && model.library.count == 1,"delete confirmation")
+        model.deleteSet()
+        check(model.library.isEmpty && model.savedSets.isEmpty,"delete and isolate demo")
+        let dbName = "com.bananapanya.dachsdeck.tests." + UUID().uuidString
+        let db = UserDefaults(suiteName:dbName)!
+        var options = Preferences.read(db)
+        check(options.quiet && !options.singleClick && options.rescue,"startup defaults")
+        options.search = .k
+        options.cycle = .off
+        options.gap = 12
+        options.write(db)
+        check(Preferences.read(db) == options,"settings round trip")
+        Shelf.store([set],db)
+        check(Shelf.load(db).first?.resolve(Demo.items()).compactMap { $0 }.count == 3,"persistent workset")
+        Shelf.store([],db)
+        check(Shelf.load(db).isEmpty,"persistent deletion")
+        db.removePersistentDomain(forName:dbName)
         let keys = Hotkeys()
-        let failed = keys.install(access: true, useTab: true)
+        let failed = keys.install(access: true, prefs: Preferences())
         keys.reset()
         print("Global hotkeys: " + (failed.isEmpty ? "OK" : "unavailable " + failed.joined(separator:", ")))
         print("PASS: \(checks) checks, \(Display.connected.count) connected display(s), AX = \(WindowBridge.permitted)")
         exit(0)
     }
     private func render(_ folder: URL, index: Int) {
-        let names = ["Welcome","DachsDeck","Group","Guide"]
+        let names = ["Welcome","DachsDeck","Group","Guide","Settings","Worksets","Rescue"]
         DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
             guard let view = self.panel.contentView else { exit(2) }
             view.layoutSubtreeIfNeeded()
@@ -116,6 +163,19 @@ extension DachsDeck {
                 self.model.mark(self.model.rows[0])
                 self.model.mark(self.model.rows[5])
             case 2: self.model.page = .guide
+            case 3: self.model.page = .settings
+            case 4:
+                let m = self.model
+                m.sampleSets = [
+                    Workset(name:"개발과 디버깅",rows:m.group,screen:m.screens[0],layout:.focus,gap:8),
+                    Workset(name:"문서 비교",rows:[m.rows[4],m.rows[2]],screen:m.screens[1],layout:.pair,gap:4),
+                    Workset(name:"여행 준비",rows:[m.rows[0],m.rows[2]],screen:m.screens[0],layout:.wide,gap:8)
+                ]
+                m.openLibrary()
+            case 5:
+                self.model.page = .deck
+                self.model.clearGroup()
+                self.model.filter(.recovery)
             default: exit(0)
             }
             self.render(folder,index:index+1)

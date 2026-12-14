@@ -24,7 +24,7 @@ final class Hotkeys {
         for ref in refs { UnregisterEventHotKey(ref) }
         refs.removeAll()
     }
-    func install(access: Bool, useTab: Bool) -> [String] {
+    func install(access: Bool, prefs: Preferences) -> [String] {
         reset()
         var failed = [String]()
         func register(_ id: Int,_ name: String,_ code: Int,_ flags: Int) {
@@ -34,11 +34,12 @@ final class Hotkeys {
             if status == noErr, let ref { refs.append(ref) }
             else { failed.append(name) }
         }
-        register(1,"⌃⌥Space",kVK_Space,controlKey | optionKey)
-        if access && useTab {
-            register(2,"⌥Tab",kVK_Tab,optionKey)
-            register(3,"⇧⌥Tab",kVK_Tab,optionKey | shiftKey)
+        if prefs.search != .off { register(1,prefs.search.rawValue,prefs.search.code,prefs.search.flags) }
+        if access && prefs.cycle != .off {
+            register(2,prefs.cycle.rawValue,kVK_Tab,prefs.cycle.flags)
+            register(3,"⇧" + prefs.cycle.rawValue,kVK_Tab,prefs.cycle.flags | shiftKey)
         }
+        if access && prefs.rescue { register(4,"⌃⌥R",kVK_ANSI_R,controlKey | optionKey) }
         return failed
     }
     deinit {
@@ -56,6 +57,25 @@ extension DeckModel {
         if cmd && k == kVK_ANSI_Q { NSApp.terminate(nil); return true }
         if composing && !cmd { return false }
         if k == kVK_Escape { goBack(); return true }
+        if page == .nameSet {
+            if k == kVK_Return || k == kVK_ANSI_KeypadEnter { save(); return true }
+            return false
+        }
+        if page == .library {
+            if k == kVK_Return || k == kVK_ANSI_KeypadEnter { if !deleting { recall() }; return true }
+            if k == kVK_UpArrow || k == kVK_DownArrow {
+                if let i = Cycle.index(current:setIndex,delta:k == kVK_UpArrow ? -1 : 1,count:library.count) { openLibrary(i) }
+                return true
+            }
+            let digits = [kVK_ANSI_1,kVK_ANSI_2,kVK_ANSI_3,kVK_ANSI_4,kVK_ANSI_5,kVK_ANSI_6,kVK_ANSI_7,kVK_ANSI_8,kVK_ANSI_9]
+            if let i = digits.firstIndex(of:k) { openLibrary(i); return true }
+            if cmd && k == kVK_ANSI_R { refresh(); return true }
+            if cmd && k == kVK_ANSI_B { goBack(); return true }
+        }
+        if cmd && k == kVK_ANSI_Comma {
+            if page == .settings { goBack() } else { openSettings() }
+            return true
+        }
         guard page == .deck else { return false }
         if k == kVK_Tab { step(shift ? -1 : 1); return true }
         if hold && k == kVK_Space { hold = false; focus(); return true }
@@ -71,8 +91,9 @@ extension DeckModel {
             case kVK_ANSI_2: filter(.same)
             case kVK_ANSI_Z: undo()
             case kVK_ANSI_R: refresh()
-            case kVK_ANSI_S: save()
-            case kVK_ANSI_B: recall()
+            case kVK_ANSI_S: beginSave()
+            case kVK_ANSI_B: openLibrary()
+            case kVK_Return, kVK_ANSI_KeypadEnter: if let row = current, !multiple { bringHere(row) }
             case kVK_ANSI_W: cancel()
             case kVK_ANSI_M:
                 guard screens.count > 1, let i = screens.firstIndex(where: { $0.id == targetDisplay?.id }) else {

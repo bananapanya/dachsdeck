@@ -1,0 +1,188 @@
+import Foundation
+import CryptoKit
+
+struct Slot: Codable, Equatable {
+    var app: String
+    var bundle: String?
+    var titleDigest: Data
+    init(_ window: WindowItem, salt: UUID) {
+        app = window.app
+        bundle = window.bundleID
+        titleDigest = Self.digest(window.title,salt)
+    }
+    static func digest(_ title: String,_ salt: UUID) -> Data {
+        Data(SHA256.hash(data: Data((salt.uuidString + title.precomposedStringWithCanonicalMapping).utf8)))
+    }
+    func accepts(_ window: WindowItem) -> Bool {
+        if let bundle { return bundle == window.bundleID }
+        return app == window.app
+    }
+}
+
+struct Workset: Identifiable, Codable {
+    let id: UUID
+    var name: String
+    let slots: [Slot]
+    let screenID: UInt32
+    let screenName: String
+    let layout: GroupLayout
+    let gap: Int
+    // Live handles are valid only for this launch. Never store AX handles, window titles or PIDs.
+    var live = [Int: UUID]()
+    enum CodingKeys: String, CodingKey { case id, name, slots, screenID, screenName, layout, gap }
+
+    init(name:String, rows:[WindowItem], screen:Display, layout:GroupLayout, gap:Int) {
+        let key = UUID()
+        id = key
+        self.name = name
+        slots = rows.map { Slot($0,salt:key) }
+        screenID = screen.id
+        screenName = screen.name
+        self.layout = layout
+        self.gap = gap
+        for (i,row) in rows.enumerated() { live[i] = row.id }
+    }
+    var valid: Bool { !name.isEmpty && slots.count == layout.tiles.count && [0,4,8,12,16].contains(gap) }
+    func target(_ screens:[Display]) -> Display? {
+        if let exact = screens.first(where:{ $0.id == screenID && $0.name == screenName }) { return exact }
+        let sameName = screens.filter { $0.name == screenName }
+        return sameName.count == 1 ? sameName.first : nil
+    }
+    func resolve(_ rows:[WindowItem]) -> [WindowItem?] {
+        var result = [WindowItem?](repeating:nil,count:slots.count)
+        var taken = Set<UUID>()
+        for (i,slot) in slots.enumerated() {
+            if let id = live[i], let row = rows.first(where:{ $0.id == id && slot.accepts($0) }), taken.insert(id).inserted {
+                result[i] = row
+            }
+        }
+        // When two windows have the same title, make the user choose. Do not guess by z-order.
+        for (i,slot) in slots.enumerated() where result[i] == nil {
+            let candidates = rows.filter {
+                !taken.contains($0.id) && slot.accepts($0) && Slot.digest($0.title,id) == slot.titleDigest
+            }
+            let peers = slots.indices.filter { result[$0] == nil && slots[$0] == slot }
+            if candidates.count == 1 && peers.count == 1, let row = candidates.first {
+                result[i] = row
+                taken.insert(row.id)
+            }
+        }
+        return result
+    }
+}
+
+enum Shelf {
+    static let key = "worksets.1"
+    static let capacity = 9
+    static func load(_ db: UserDefaults) -> [Workset] {
+        guard let data = db.data(forKey:key), let items = try? JSONDecoder().decode([Workset].self,from:data) else { return [] }
+        var keys = Set<UUID>()
+        return Array(items.filter { $0.valid && keys.insert($0.id).inserted }.prefix(capacity))
+    }
+    static func store(_ sets: [Workset], _ db: UserDefaults) {
+        if sets.isEmpty { db.removeObject(forKey: key) }
+        else if let data = try? JSONEncoder().encode(sets) { db.set(data,forKey:key) }
+    }
+}
+
+extension DeckModel {
+    var library: [Workset] {
+        get { demo ? sampleSets : savedSets }
+        set {
+            if demo { sampleSets = newValue }
+            else {
+                savedSets = newValue
+                if !testing { Shelf.store(newValue,.standard) }
+            }
+        }
+    }
+    var chosenSet: Workset? { library.first { $0.id == setID } }
+    var setIndex: Int? { library.firstIndex { $0.id == setID } }
+    func openLibrary(_ index:Int = 0) {
+        hold = false
+        if library.isEmpty {
+            feedback("먼저 ⊕로 창을 2개 이상 골라 ⌘S로 저장하세요")
+            return
+        }
+        guard library.indices.contains(index) else { return }
+        setID = library[index].id
+        deleting = false
+        message = ""
+        page = .library
+    }
+    func beginSave(rename:Bool = false) {
+        hold = false
+        if rename {
+            guard let selected = chosenSet else { return }
+            draftName = selected.name
+        } else {
+            guard multiple else { feedback("⊕로 창을 2개 이상 고르세요"); return }
+            guard library.count < Shelf.capacity else { feedback("조합 9개가 가득 찼어요. ⌘B에서 하나를 지워 주세요"); return }
+            draftName = ""
+        }
+        deleting = false
+        renaming = rename
+        message = ""
+        page = .nameSet
+    }
+    func save() {
+        let name = String(draftName.trimmingCharacters(in:.whitespacesAndNewlines).prefix(28))
+        guard !name.isEmpty else { feedback("조합 이름을 입력하세요"); return }
+        guard !library.contains(where:{ (!renaming || $0.id != setID) && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else {
+            feedback("같은 이름이 있어요. 다른 이름을 입력하세요"); return
+        }
+        if renaming {
+            guard let i = setIndex else { return }
+            library[i].name = name
+            page = .library
+        } else {
+            guard multiple, let screen = targetDisplay, group.count == groupLayout.tiles.count, library.count < Shelf.capacity else {
+                page = .deck
+                feedback("선택한 창이 바뀌었습니다. 다시 확인하세요")
+                return
+            }
+            let item = Workset(name:name,rows:group,screen:screen,layout:groupLayout,gap:Int(gap))
+            library.insert(item,at:0)
+            setID = item.id
+            page = .deck
+            focus()
+        }
+        feedback(demo ? "체험용 조합을 만들었어요" : "‘\(name)’ 조합을 이 Mac에 저장했어요")
+    }
+    func deleteSet() {
+        guard let index = setIndex else { return }
+        guard deleting else { deleting = true; return }
+        deleting = false
+        library.remove(at:index)
+        if library.isEmpty { page = .deck; focus() }
+        else { openLibrary(min(index,library.count-1)) }
+        feedback("조합을 삭제했어요")
+    }
+    func assign(_ row: WindowItem, to slot:Int) {
+        guard let i = setIndex, var item = chosenSet, item.slots.indices.contains(slot),
+              item.slots[slot].accepts(row) else { return }
+        item.live = item.live.filter { $0.value != row.id }
+        item.live[slot] = row.id
+        library[i] = item
+        deleting = false
+    }
+    func recall() {
+        guard let item = chosenSet else { return }
+        let resolved = item.resolve(rows).compactMap { $0 }
+        guard resolved.count == item.slots.count else { feedback("연결할 창을 골라 주세요"); return }
+        guard !resolved.contains(where: { $0.full }) else { feedback("전체 화면을 먼저 종료하세요"); return }
+        hold = false
+        query = ""
+        scope = .all
+        samePID = nil
+        marked = resolved.map { $0.id }
+        groupLayout = item.layout
+        gap = CGFloat(item.gap)
+        selected = marked.first
+        let target = item.target(screens)
+        destination = target?.id ?? mouseScreenID
+        page = .deck
+        focus()
+        feedback(target == nil ? "저장된 모니터가 없어 현재 화면을 선택했어요. 배치 전에 확인하세요" : "‘\(item.name)’ 미리보기 · ↩ 키로 배치하세요")
+    }
+}

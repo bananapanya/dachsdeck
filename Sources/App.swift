@@ -56,7 +56,6 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var pendingScan: DispatchWorkItem?
     private var lastToast: NSPanel?
     private var waitingForPermission = false
-    private var useTab: Bool { !UserDefaults.standard.bool(forKey:"noTab") }
     private var testMode: Bool { CommandLine.arguments.contains("--render-demo") || CommandLine.arguments.contains("--check") }
     static func main() {
         let app = NSApplication.shared
@@ -75,7 +74,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.target = self
             button.action = #selector(menuPress(_:))
             button.sendAction(on:[.leftMouseUp,.rightMouseUp])
-            button.toolTip = "DachsDeck · ⌃⌥Space · 우클릭으로 설정"
+            button.toolTip = "DachsDeck · \(model.prefs.searchHint) · 우클릭으로 설정"
         }
         model.close = { [weak self] in self?.hide() }
         model.focus = { [weak self] in DispatchQueue.main.async { self?.panel.focusSearch() } }
@@ -106,23 +105,31 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self, self.waitingForPermission || self.panel.isVisible else { return }
             self.recheck()
         }
-        show()
+        let db = UserDefaults.standard
+        if db.bool(forKey:"hasLaunched") && model.prefs.quiet && model.access {
+            model.refresh(background:true)
+        } else {
+            show()
+        }
+        db.set(true,forKey:"hasLaunched")
     }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !testMode { show() }
         return true
     }
     private func install() {
-        model.failedKeys = keys.install(access:model.access,useTab:useTab)
-        item?.button?.toolTip = model.failedKeys.isEmpty ? "DachsDeck · ⌃⌥Space · 우클릭으로 설정" : "DachsDeck · 단축키 충돌  " + model.failedKeys.joined(separator:" ")
+        model.failedKeys = keys.install(access:model.access,prefs:model.prefs)
+        item?.button?.toolTip = model.failedKeys.isEmpty ? "DachsDeck · \(model.prefs.searchHint) · 우클릭으로 설정" : "DachsDeck · 단축키 충돌  " + model.failedKeys.joined(separator:" ")
     }
     private func recheck() {
+        if model.page == .settings { model.readLogin() }
         let prior = model.access
         model.setPermission(WindowBridge.permitted)
         if !prior && model.access {
             waitingForPermission = false
             if panel.isVisible { model.show() }
-            else { model.refresh(background:true); toast("DachsDeck 준비 완료   ⌥ Tab  ·  ⌃⌥Space") }
+            else { model.refresh(background:true); toast("DachsDeck 준비 완료   " + model.prefs.searchHint) }
         }
     }
     @objc private func workspaceEvent(_ note: Notification) {
@@ -154,12 +161,18 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 menu.addItem(entry)
                 return entry
             }
-            _ = line("창 검색 및 배치     ⌃⌥Space",#selector(openPanel))
-            _ = line("사용법 및 설정",#selector(guide))
+            _ = line("창 검색 및 배치     " + model.prefs.searchHint,#selector(openPanel))
+            if model.access {
+                _ = line("다시 찾기" + (model.prefs.rescue ? "     ⌃⌥R" : ""),#selector(recover))
+                if !model.savedSets.isEmpty { _ = line("저장한 조합…",#selector(worksets)) }
+            }
+            _ = line("사용법",#selector(guide))
             _ = line("예시 창으로 체험",#selector(explore))
             menu.addItem(.separator())
-            let toggle = line("⌥ Tab으로 전환",#selector(toggleTab))
-            toggle.state = useTab ? .on : .off
+            _ = line("설정…     ⌘,",#selector(settings))
+            model.readLogin()
+            let loginItem = line(model.login == .approval ? "로그인 항목 승인 필요…" : "로그인할 때 자동 실행",#selector(toggleLogin))
+            loginItem.state = model.login == .approval ? .mixed : model.login == .on ? .on : .off
             if !model.access { _ = line("손쉬운 사용 설정 열기…",#selector(permission)) }
             if !model.failedKeys.isEmpty { _ = line("단축키 다시 등록",#selector(retryKeys)) }
             menu.addItem(.separator())
@@ -170,7 +183,20 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else { hotkey(1) }
     }
     @objc private func retryKeys() { install() }
-    @objc private func toggleTab() { UserDefaults.standard.set(useTab,forKey:"noTab"); install() }
+    @objc private func toggleLogin() {
+        if model.login == .approval { model.openLoginSettings(); return }
+        model.updateLogin(!model.login.requested)
+        if !model.loginError.isEmpty || model.login == .approval { settings() }
+    }
+    @objc private func settings() { show(); model.openSettings() }
+    @objc private func worksets() { show(); if model.access { model.openLibrary() } }
+    @objc private func recover() {
+        if !panel.isVisible || model.page != .deck || model.demo { show() }
+        guard model.page == .deck else { return }
+        model.clearGroup()
+        model.search("")
+        model.filter(.recovery)
+    }
     @objc private func permission() { model.request() }
     @objc private func openPanel() { show() }
     @objc private func explore() { show(preview:true) }
@@ -178,6 +204,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func quit() { NSApp.terminate(nil) }
     private func hotkey(_ id: Int) {
         if model.busy { toast("창 배치가 끝나면 다시 열어 주세요"); return }
+        if id == 4 { recover(); return }
         if id == 1 {
             if panel.isVisible { model.cancel() } else { show() }
             return

@@ -81,13 +81,15 @@ enum Tile: String, CaseIterable, Identifiable {
     }
 }
 
-enum GroupLayout: String, CaseIterable, Identifiable {
-    case pair = "좌우", split = "상하", focus = "큰 창 + 2", columns = "세로 3등분", grid = "4분할"
+enum GroupLayout: String, CaseIterable, Identifiable, Codable {
+    case pair = "좌우", split = "상하", wide = "2 대 1", narrow = "1 대 2", focus = "큰 창 + 2", columns = "세로 3등분", grid = "4분할"
     var id: String { rawValue }
     var tiles: [Tile] {
         switch self {
         case .pair: return [.left, .right]
         case .split: return [.top, .bottom]
+        case .wide: return [.wide,.three]
+        case .narrow: return [.one,.wideRight]
         case .focus: return [.left, .topRight, .bottomRight]
         case .columns: return [.one, .two, .three]
         case .grid: return [.topLeft, .topRight, .bottomLeft, .bottomRight]
