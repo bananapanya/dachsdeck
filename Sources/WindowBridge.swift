@@ -1,0 +1,290 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+
+extension Display {
+    static var connected: [Display] {
+        let screens = NSScreen.screens
+        let top = screens.first?.frame.maxY ?? 0
+        return screens.enumerated().map { index, s in
+            let number = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+            return Display(id: number?.uint32Value ?? UInt32(index), name: s.localizedName,
+                           frame: flip(s.frame, top: top), work: flip(s.visibleFrame, top: top))
+        }
+    }
+    static func mouseScreen() -> NSScreen? {
+        NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+    }
+}
+
+struct WindowItem: Identifiable {
+    var id = UUID()
+    var pid: pid_t
+    var app: String
+    var title: String
+    var bounds: CGRect
+    var icon: NSImage?
+    var ax: AXUIElement?
+    var minimized = false
+    var hidden = false
+    var full = false
+    var remembered = false
+    var rank = Int.max
+    var main = false
+
+    func screen(_ screens: [Display]) -> Display? { Display.best(for: bounds, in: screens) }
+    func lost(_ screens: [Display]) -> Bool { !full && bounds.width > 0 && bounds.height > 0 && screen(screens) == nil }
+    func recoverable(_ screens: [Display]) -> Bool { minimized || hidden || lost(screens) || remembered }
+    func status(_ screens: [Display]) -> String? {
+        if minimized { return "최소화" }
+        if hidden { return "숨김" }
+        if lost(screens) { return "화면 밖" }
+        if remembered { return "최근 공간" }
+        if full { return "전체 화면" }
+        return nil
+    }
+    func same(as old: WindowItem) -> Bool {
+        guard pid == old.pid, let a = ax, let b = old.ax else { return id == old.id }
+        return CFEqual(a, b)
+    }
+}
+
+struct AppInfo {
+    let pid: pid_t
+    let name: String
+    let icon: NSImage?
+    let hidden: Bool
+    static func snapshot() -> [AppInfo] {
+        NSWorkspace.shared.runningApplications.compactMap { app in
+            guard app.activationPolicy == .regular, !app.isTerminated,
+                  app.processIdentifier != getpid() else { return nil }
+            return AppInfo(pid: app.processIdentifier, name: app.localizedName ?? "앱", icon: app.icon, hidden: app.isHidden)
+        }
+    }
+}
+
+struct Placement {
+    var window: WindowItem
+    var target: CGRect
+}
+
+struct ActionReport {
+    var errors = [String]()
+    var previous = [Placement]()
+    var adjusted = 0
+    var activated = false
+}
+
+// This bridge never captures screen pixels. AX supplies titles and states. CG supplies only z-order and bounds.
+enum WindowBridge {
+    static var permitted: Bool { AXIsProcessTrusted() }
+    static func openPermissionPane() {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private static func value(_ el: AXUIElement, _ key: String) -> AnyObject? {
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, key as CFString, &raw) == .success else { return nil }
+        return raw
+    }
+    private static func props(_ el: AXUIElement, _ keys: [String]) -> [AnyObject]? {
+        var raw: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(el, keys as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
+              let a = raw as? [AnyObject], a.count == keys.count else { return nil }
+        return a
+    }
+    private static func rect(_ p: AnyObject, _ s: AnyObject) -> CGRect? {
+        guard CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(p as! AXValue, .cgPoint, &point), AXValueGetValue(s as! AXValue, .cgSize, &size),
+              point.x.isFinite, point.y.isFinite, size.width.isFinite, size.height.isFinite,
+              size.width > 1, size.height > 1 else { return nil }
+        return CGRect(origin: point, size: size)
+    }
+    static func frame(_ el: AXUIElement) -> CGRect? {
+        guard let a = props(el, [kAXPositionAttribute, kAXSizeAttribute]) else { return nil }
+        return rect(a[0], a[1])
+    }
+    private static func item(_ w: AXUIElement, _ app: AppInfo, index: Int) -> WindowItem? {
+        AXUIElementSetMessagingTimeout(w, 0.18)
+        let keys = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXPositionAttribute,
+                    kAXSizeAttribute, kAXMinimizedAttribute, "AXFullScreen", kAXMainAttribute]
+        guard let a = props(w, keys), a[0] as? String == kAXWindowRole else { return nil }
+        let sub = a[1] as? String ?? ""
+        let title = (a[2] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let mini = (a[5] as? Bool) == true
+        let r = rect(a[3], a[4])
+        if !mini && (sub == kAXFloatingWindowSubrole || (sub == kAXUnknownSubrole && title.isEmpty)) { return nil }
+        if !mini && !app.hidden && (r == nil || r!.width < 70 || r!.height < 45) { return nil }
+        let fallback = index == 0 ? app.name : "\(app.name) · 창 \(index + 1)"
+        return WindowItem(pid: app.pid, app: app.name, title: title.isEmpty ? fallback : title,
+                          bounds: r ?? .zero, icon: app.icon, ax: w, minimized: mini, hidden: app.hidden,
+                          full: (a[6] as? Bool) == true, main: (a[7] as? Bool) == true)
+    }
+
+    static func windows(_ app: AppInfo, old: [WindowItem]) -> [WindowItem] {
+        let node = AXUIElementCreateApplication(app.pid)
+        AXUIElementSetMessagingTimeout(node, 0.22)
+        let list = (value(node, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+        var result: [WindowItem] = []
+        for (i,w) in list.enumerated() {
+            guard var row = item(w, app, index: i) else { continue }
+            if let past = old.first(where: { row.same(as: $0) }) { row.id = past.id }
+            if !result.contains(where: { $0.id == row.id }) { result.append(row) }
+        }
+        // Some apps omit windows on other Spaces. Keep only previously seen, still resolvable AX objects.
+        for past in old where !result.contains(where: { $0.id == past.id }) {
+            guard let ax = past.ax, var row = item(ax, app, index: result.count) else { continue }
+            row.id = past.id
+            row.remembered = true
+            result.append(row)
+        }
+        return result
+    }
+
+    static func scan(_ apps: [AppInfo], previous: [WindowItem], front: pid_t?, recency: [pid_t]) -> [WindowItem] {
+        guard permitted else { return [] }
+        let lock = NSLock()
+        var all = [[WindowItem]](repeating: [], count: apps.count)
+        DispatchQueue.concurrentPerform(iterations: apps.count) { i in
+            let app = apps[i]
+            let rows = windows(app, old: previous.filter { $0.pid == app.pid })
+            lock.lock()
+            all[i] = rows
+            lock.unlock()
+        }
+        return ordered(all.flatMap { $0 }, front: front, recency: recency)
+    }
+
+    // Refresh visible window order even when the user switched between windows of the same app.
+    static func ordered(_ rows: [WindowItem], front: pid_t?, recency: [pid_t]) -> [WindowItem] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String:Any]] ?? []
+        var z: [pid_t:[(Int, CGRect)]] = [:]
+        for (i,d) in list.enumerated() {
+            guard d[kCGWindowLayer as String] as? Int == 0, let pid = d[kCGWindowOwnerPID as String] as? pid_t,
+                  let dict = d[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: dict) else { continue }
+            z[pid, default: []].append((i, frame))
+        }
+        var flat = rows
+        let visiblePIDs = Set(z.keys)
+        for i in flat.indices {
+            let w = flat[i], b = w.bounds
+            if !w.minimized && !w.hidden && !w.remembered,
+               let match = z[w.pid]?.firstIndex(where: {
+                   let r = $0.1
+                   return abs(b.minX-r.minX)<3 && abs(b.minY-r.minY)<3 && abs(b.width-r.width)<4 && abs(b.height-r.height)<4
+               }), let hit = z[w.pid]?.remove(at: match) {
+                flat[i].rank = hit.0
+            } else {
+                flat[i].rank = 100000 + (recency.firstIndex(of: w.pid) ?? 1000)*100 + i
+            }
+            if w.pid == front && w.main && flat[i].rank >= 100000 && !w.minimized && !w.hidden && !w.remembered
+               && !visiblePIDs.contains(w.pid) {
+                flat[i].rank = -1
+            }
+        }
+        return flat.sorted { $0.rank < $1.rank }
+    }
+
+    static func flag(_ node: AXUIElement, _ attr: String, _ value: Bool) -> Bool {
+        AXUIElementSetAttributeValue(node, attr as CFString, value ? kCFBooleanTrue : kCFBooleanFalse) == .success
+    }
+    private static func bringForward(_ row: WindowItem, delay: Bool) -> String? {
+        guard let w = row.ax, let app = NSRunningApplication(processIdentifier: row.pid), !app.isTerminated,
+              value(w, kAXRoleAttribute) != nil else { return "창이 닫혔습니다" }
+        AXUIElementSetMessagingTimeout(w, 0.55)
+        let wasHidden = app.isHidden
+        if wasHidden { DispatchQueue.main.sync { _ = app.unhide() } }
+        let mini = (value(w, kAXMinimizedAttribute) as? Bool) == true
+        if mini && !flag(w, kAXMinimizedAttribute, false) { return "최소화를 풀 수 없습니다" }
+        if mini || wasHidden { Thread.sleep(forTimeInterval: 0.085) }
+        _ = flag(w, kAXMainAttribute, true)
+        _ = AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+        let requested = DispatchQueue.main.sync { app.activate(options: []) }
+        _ = flag(w, kAXFocusedAttribute, true)
+        let raised = AXUIElementPerformAction(w, kAXRaiseAction as CFString) == .success
+        if delay || mini || row.remembered {
+            Thread.sleep(forTimeInterval: row.remembered ? 0.36 : mini ? 0.21 : 0.04)
+            _ = AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+        }
+        if !raised && !requested && !app.isActive { return "창을 앞으로 가져오지 못했습니다" }
+        if wasHidden && app.isHidden { return "앱의 숨김이 유지되고 있습니다" }
+        if mini && (value(w, kAXMinimizedAttribute) as? Bool) == true { return "최소화가 유지되고 있습니다" }
+        return nil
+    }
+    static func setFrame(_ node: AXUIElement, target: CGRect) -> CGRect? {
+        var origin = target.origin, size = target.size
+        guard let p = AXValueCreate(.cgPoint, &origin), let s = AXValueCreate(.cgSize, &size) else { return nil }
+        func move() { _ = AXUIElementSetAttributeValue(node, kAXPositionAttribute as CFString, p) }
+        func resize() { _ = AXUIElementSetAttributeValue(node, kAXSizeAttribute as CFString, s) }
+        // A first resize fits the source display. Retry after moving onto a larger display.
+        resize()
+        move()
+        resize()
+        move()
+        Thread.sleep(forTimeInterval: 0.055)
+        guard var actual = frame(node) else { return nil }
+        if !close(actual, target) {
+            Thread.sleep(forTimeInterval: 0.12)
+            actual = frame(node) ?? actual
+        }
+        return actual
+    }
+    private static func close(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+        abs(lhs.minX-rhs.minX)<3 && abs(lhs.minY-rhs.minY)<3 && abs(lhs.width-rhs.width)<3 && abs(lhs.height-rhs.height)<3
+    }
+    static func perform(_ actions: [Placement], focusOnly: Bool, screens: [Display]) -> ActionReport {
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        var report = ActionReport()
+        guard permitted else { report.errors.append("손쉬운 사용 권한을 확인하세요"); return report }
+        // Raise the first item last so it ends up focused after a group layout.
+        for action in actions.reversed() {
+            let row = action.window, label = row.app + " · "
+            guard let node = row.ax else { continue }
+            if let error = bringForward(row, delay: !focusOnly) { report.errors.append(label+error); continue }
+            report.activated = true
+            guard !focusOnly else { continue }
+            if (value(node, "AXFullScreen") as? Bool) == true {
+                report.errors.append(label+"전체 화면을 먼저 종료하세요")
+                continue
+            }
+            guard let before = frame(node) else { report.errors.append(label+"위치를 읽을 수 없습니다"); continue }
+            let target = action.target
+            guard !close(before, target) else { continue }
+            report.previous.insert(Placement(window: row, target: before), at: 0)
+            guard let after = setFrame(node, target: target) else { report.errors.append(label+"배치를 확인할 수 없습니다"); continue }
+            if close(before, after) { report.errors.append(label+"이 창은 배치를 변경할 수 없습니다"); report.previous.removeFirst() }
+            else if !close(after, target) {
+                // Fixed minimum window sizes can otherwise push a right or bottom tile off screen.
+                if let screen = Display.best(for: target, in: screens), screen.work.contains(target),
+                   !screen.work.contains(after) {
+                    let fixed = Display.fit(after.size, around: CGPoint(x:target.midX,y:target.midY), in: screen.work)
+                    _ = setFrame(node, target: fixed)
+                }
+                report.adjusted += 1
+            }
+        }
+        return report
+    }
+
+    static func space(_ direction: Int) {
+        if direction == 0 {
+            let url = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
+            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, _ in }
+            return
+        }
+        guard permitted else { return }
+        let key = CGKeyCode(direction < 0 ? kVK_LeftArrow : kVK_RightArrow)
+        let source = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)
+            e?.flags = .maskControl
+            e?.post(tap: .cghidEventTap)
+        }
+    }
+}

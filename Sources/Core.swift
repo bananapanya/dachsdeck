@@ -1,0 +1,141 @@
+import Foundation
+
+// Window management uses the Accessibility coordinate system (origin at top left of main screen).
+struct Display: Identifiable, Equatable {
+    var id: UInt32
+    var name: String
+    var frame: CGRect
+    var work: CGRect
+
+    static func flip(_ cocoa: CGRect, top: CGFloat) -> CGRect {
+        CGRect(x: cocoa.minX, y: top - cocoa.maxY, width: cocoa.width, height: cocoa.height)
+    }
+
+    static func best(for rect: CGRect, in screens: [Display]) -> Display? {
+        var area: CGFloat = 0
+        var found: Display?
+        for screen in screens {
+            let r = rect.intersection(screen.frame)
+            if !r.isNull && r.width * r.height > area {
+                found = screen
+                area = r.width * r.height
+            }
+        }
+        return found
+    }
+
+    func transfer(_ rect: CGRect, from old: Display?) -> CGRect {
+        guard let old, old.work.width > 0, old.work.height > 0 else {
+            return Tile.center.frame(in: work, current: rect)
+        }
+        let x = (rect.midX - old.work.minX) / old.work.width
+        let y = (rect.midY - old.work.minY) / old.work.height
+        return Self.fit(rect.size, around: CGPoint(x: work.minX + work.width*x, y: work.minY + work.height*y), in: work)
+    }
+
+    static func fit(_ size: CGSize, around point: CGPoint, in area: CGRect) -> CGRect {
+        let w = min(size.width, area.width), h = min(size.height, area.height)
+        let x = min(max(area.minX, point.x - w/2), area.maxX - w)
+        let y = min(max(area.minY, point.y - h/2), area.maxY - h)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: w.rounded(), height: h.rounded())
+    }
+}
+
+enum Tile: String, CaseIterable, Identifiable {
+    case left = "왼쪽 절반", right = "오른쪽 절반", fill = "화면 채우기", center = "가운데"
+    case topLeft = "왼쪽 위", topRight = "오른쪽 위", bottomLeft = "왼쪽 아래", bottomRight = "오른쪽 아래"
+    case one = "왼쪽 ⅓", two = "가운데 ⅓", three = "오른쪽 ⅓", wide = "왼쪽 ⅔"
+    case wideRight = "오른쪽 ⅔", top = "위 절반", bottom = "아래 절반"
+    var id: String { rawValue }
+
+    var unit: CGRect {
+        switch self {
+        case .left: return CGRect(x: 0, y: 0, width: 0.5, height: 1)
+        case .right: return CGRect(x: 0.5, y: 0, width: 0.5, height: 1)
+        case .fill: return CGRect(x: 0, y: 0, width: 1, height: 1)
+        case .center: return CGRect(x: 0.2, y: 0.15, width: 0.6, height: 0.7)
+        case .topLeft: return CGRect(x: 0, y: 0, width: 0.5, height: 0.5)
+        case .topRight: return CGRect(x: 0.5, y: 0, width: 0.5, height: 0.5)
+        case .bottomLeft: return CGRect(x: 0, y: 0.5, width: 0.5, height: 0.5)
+        case .bottomRight: return CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)
+        case .one: return CGRect(x: 0, y: 0, width: 1.0/3, height: 1)
+        case .two: return CGRect(x: 1.0/3, y: 0, width: 1.0/3, height: 1)
+        case .three: return CGRect(x: 2.0/3, y: 0, width: 1.0/3, height: 1)
+        case .wide: return CGRect(x: 0, y: 0, width: 2.0/3, height: 1)
+        case .wideRight: return CGRect(x: 1.0/3, y: 0, width: 2.0/3, height: 1)
+        case .top: return CGRect(x: 0, y: 0, width: 1, height: 0.5)
+        case .bottom: return CGRect(x: 0, y: 0.5, width: 1, height: 0.5)
+        }
+    }
+
+    func frame(in area: CGRect, current: CGRect, gap: CGFloat = 0) -> CGRect {
+        if self == .center {
+            return Display.fit(current.size, around: CGPoint(x: area.midX, y: area.midY), in: area)
+        }
+        let u = unit
+        // Round shared edges identically, including fractional thirds on negative-origin displays.
+        let x = { (v: CGFloat) in (area.minX + (area.width - gap)*v).rounded() }
+        let y = { (v: CGFloat) in (area.minY + (area.height - gap)*v).rounded() }
+        return CGRect(x: x(u.minX)+gap, y: y(u.minY)+gap,
+                      width: x(u.maxX)-x(u.minX)-gap, height: y(u.maxY)-y(u.minY)-gap)
+    }
+}
+
+enum GroupLayout: String, CaseIterable, Identifiable {
+    case pair = "좌우", split = "상하", focus = "큰 창 + 2", columns = "세로 3등분", grid = "4분할"
+    var id: String { rawValue }
+    var tiles: [Tile] {
+        switch self {
+        case .pair: return [.left, .right]
+        case .split: return [.top, .bottom]
+        case .focus: return [.left, .topRight, .bottomRight]
+        case .columns: return [.one, .two, .three]
+        case .grid: return [.topLeft, .topRight, .bottomLeft, .bottomRight]
+        }
+    }
+}
+
+enum Search {
+    private static let initials = Array("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ")
+    static func normalize(_ s: String) -> String {
+        s.precomposedStringWithCanonicalMapping.lowercased().filter { !$0.isWhitespace }
+    }
+    static func chosung(_ s: String) -> String {
+        String(s.map { c -> Character in
+            guard let n = c.unicodeScalars.first?.value, (0xAC00...0xD7A3).contains(n) else { return c }
+            return initials[Int(n - 0xAC00)/588]
+        })
+    }
+    // Each search term may match a different field. Preserve recency for equal scores.
+    static func score(_ query: String, fields: [String]) -> Int? {
+        let terms = query.split(whereSeparator: { $0.isWhitespace }).map { normalize(String($0)) }
+        if terms.isEmpty { return 0 }
+        let keys = fields.map { normalize($0) }.filter { !$0.isEmpty }
+        var total = 0
+        for term in terms {
+            var best = 0
+            for key in keys {
+                if key == term { best = max(best, 90) }
+                else if key.hasPrefix(term) { best = max(best, 75) }
+                else if key.contains(term) { best = max(best, 55) }
+                else if chosung(key).contains(term) { best = max(best, 45) }
+                else if term.count > 1 && term.allSatisfy({ $0.isASCII && $0.isLetter }) {
+                    var rest = term[...]
+                    for c in key where rest.first == c { rest = rest.dropFirst() }
+                    if rest.isEmpty { best = max(best, 15) }
+                }
+            }
+            guard best > 0 else { return nil }
+            total += best
+        }
+        return total
+    }
+}
+
+enum Cycle {
+    static func index(current: Int?, delta: Int, count: Int) -> Int? {
+        guard count > 0 else { return nil }
+        let base = current ?? (delta >= 0 ? -1 : 0)
+        return ((base + delta) % count + count) % count
+    }
+}
