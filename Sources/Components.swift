@@ -16,7 +16,10 @@ extension Color {
     static let accent = themed(0x005AB7,0x86C2FF)
     static let ink = Color.white
     static let primaryButton = Color(hex:0x096ED7)
-    static let paper = themed(0xF8F9FB,0x232325)
+    static let paper = themed(0xFFFFFF,0x242528)
+    static let chrome = themed(0xF3F5F8,0x1E1F22)
+    static let surface = themed(0xEDF0F4,0x303236)
+    static let selection = themed(0xE0EEFF,0x234567)
     static let muted = themed(0x474B53,0xB2B2B8)
     static let faint = themed(0x646873,0x909096)
     static let line = Color.primary.opacity(0.12)
@@ -48,7 +51,7 @@ struct PadButton<Content: View>: View {
                 .background {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(primary ? Color.primaryButton.opacity(over ? 0.84 : 1)
-                              : active ? Color.primary.opacity(0.11)
+                              : active ? Color.accent.opacity(0.14)
                               : Color.primary.opacity(over ? 0.11 : solid ? 0.055 : 0.001))
                 }.contentShape(Rectangle())
         }
@@ -249,7 +252,7 @@ struct SearchBar: NSViewRepresentable {
         f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         f.placeholderAttributedString = NSAttributedString(string: naming ? "예) 개발, 문서 비교, 회의 준비" : "앱 이름, 창 제목, 별명 검색", attributes: [.font:NSFont.systemFont(ofSize:16), .foregroundColor:NSColor.secondaryLabelColor])
         f.delegate = context.coordinator
-        f.setAccessibilityLabel(naming ? "조합 이름" : "창 검색")
+        f.setAccessibilityLabel(naming ? "배치 이름" : "창 검색")
         if model.testing {
             f.isEditable = false
             f.isSelectable = false

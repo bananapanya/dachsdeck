@@ -75,7 +75,7 @@ extension DeckModel {
         page = .inspector
     }
     func saveAlias() {
-        guard let id = aliasID, rows.contains(where:{ $0.id == id }) else { feedback("창이 닫혔어요"); return }
+        guard let id = aliasID, rows.contains(where:{ $0.id == id }) else { feedback("창이 닫혔습니다"); return }
         let value = String(aliasText.trimmingCharacters(in:.whitespacesAndNewlines).prefix(32))
         session.aliases[id] = value.isEmpty ? nil : value
         goBack()
@@ -127,7 +127,7 @@ extension DeckModel {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.busy = false
-                if !ok { self.toast("‘\(row.app)’에서 요청을 처리하지 못했어요") }
+                if !ok { self.toast("‘\(row.app)’에서 요청을 처리하지 못했습니다") }
                 self.refresh(background:!self.panelVisible())
             }
         }
@@ -141,7 +141,7 @@ extension DeckModel {
             !ids.contains($0.id) && $0.canAutoPlace && !$0.lost(screens) && (demo || $0.rank < 100000)
         }
         guard restoring || (!selected.isEmpty && !targets.isEmpty && selected.allSatisfy({ $0.canAutoPlace && !$0.lost(screens) })) else {
-            commandNotice("화면에 열린 창을 선택하세요. 다른 일반 창이 있어야 집중할 수 있어요")
+            commandNotice("화면에 일반 창이 두 개 이상 필요합니다")
             return
         }
         if demo {
@@ -160,7 +160,7 @@ extension DeckModel {
                 guard let self else { return }
                 self.busy = false
                 self.session.minimized = restoring ? [] : changed
-                let title = restoring ? "집중 종료" : "집중 모드"
+                let title = restoring ? "다른 창 복원" : "다른 창 최소화"
                 self.toast("\(title) · \(changed.count)/\(targets.count)개 창 변경")
                 self.refresh(background:!self.panelVisible())
             }
@@ -186,7 +186,7 @@ extension DeckModel {
             let rect = row.bounds.isEmpty ? target.defaultRect : target.transfer(row.bounds,from:old)
             return Placement(window:row,target:rect)
         }
-        if moves.isEmpty { commandNotice("다른 화면에 옮길 창이 없어요") }
+        if moves.isEmpty { commandNotice("다른 모니터에 옮길 창 없음") }
         else { run(moves) }
     }
 
@@ -223,7 +223,7 @@ extension DeckModel {
               anchor.canAutoPlace, WindowBridge.close(anchor.bounds,request.anchor.bounds) else {
             filling = nil
             destination = nil
-            feedback("창 위치가 바뀌어 빈 공간 채우기를 취소했어요")
+            feedback("창 위치 변경으로 배치 취소")
             return
         }
         filling = nil

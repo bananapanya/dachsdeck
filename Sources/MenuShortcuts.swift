@@ -57,8 +57,8 @@ enum MenuShortcuts {
     private static func groups<Element>(_ bar:Element, cancelled:() -> Bool, read:(Element) -> Node<Element>?) -> [ShortcutGroup] {
         let deadline = ProcessInfo.processInfo.systemUptime + 2
         var remaining = 1500
-        var paths = [String](), rows = [String:[ShortcutItem]]()
-        func visit(_ element:Element, path:String, depth:Int) {
+        var paths = [[String]](), rows = [[String]:[ShortcutItem]]()
+        func visit(_ element:Element, path:[String], depth:Int) {
             guard depth < 16 else { return }
             guard !cancelled(), ProcessInfo.processInfo.systemUptime < deadline else { remaining = 0; return }
             remaining -= 1
@@ -75,12 +75,14 @@ enum MenuShortcuts {
                     if let index = rows[path]?.firstIndex(where:{ $0.title == title && $0.keys == keys }) {
                         if rows[path]?[index].enabled == false && item.enabled { rows[path]?[index] = item }
                     } else {
-                        if rows[path] == nil { paths.append(path) }
                         rows[path,default:[]].append(item)
                     }
                 }
                 guard !node.children.isEmpty, !title.hasPrefix("최근"), !title.lowercased().contains("recent") else { return }
-                next = path.isEmpty ? title : path + " › " + title
+                next.append(title)
+                // Reserve the parent before visiting children, even when the
+                // first keyed command belongs to a submenu.
+                if rows[next] == nil { paths.append(next); rows[next] = [] }
             default: return
             }
             for child in node.children {
@@ -88,8 +90,11 @@ enum MenuShortcuts {
                 visit(child,path:next,depth:depth+1)
             }
         }
-        visit(bar,path:"",depth:0)
-        return cancelled() ? [] : paths.map { ShortcutGroup(title:$0,items:rows[$0] ?? []) }
+        visit(bar,path:[],depth:0)
+        return cancelled() ? [] : paths.compactMap { path in
+            guard let items = rows[path], !items.isEmpty else { return nil }
+            return ShortcutGroup(path:path,items:items)
+        }
     }
 
     private static let glyphs:[Int:String] = {
@@ -180,7 +185,7 @@ enum MenuShortcuts {
         check(label("\u{F703}",modifiers:12) == "⌃→" && label(glyph:kMenuDeleteLeftGlyph,modifiers:0) == "⌘⌫","AX special keys")
         let menu:[Node<Int>] = [
             Node(role:kAXMenuBarRole,children:[1]), Node(role:kAXMenuBarItemRole,title:"편집",children:[2]),
-            Node(role:kAXMenuRole,children:[8,3,4,5]), Node(role:kAXMenuItemRole,title:"복사",keys:"⌘C"),
+            Node(role:kAXMenuRole,children:[4,8,3,5]), Node(role:kAXMenuItemRole,title:"복사",keys:"⌘C"),
             Node(role:kAXMenuItemRole,title:"찾기",children:[6]), Node(role:kAXMenuItemRole,title:"최근 항목",children:[7]),
             Node(role:kAXMenuItemRole,title:"다음 찾기",keys:"⌘G",enabled:false), Node(role:kAXMenuItemRole,title:"문서",keys:"⌘1"),
             Node(role:kAXMenuItemRole,title:"복사",keys:"⌘C",enabled:false)
@@ -188,7 +193,7 @@ enum MenuShortcuts {
         let items = groups(0,cancelled:{ false }) { menu[$0] }
         let copy = ShortcutItem(title:"복사",keys:"⌘C")
         check(items == [ShortcutGroup(title:"편집",items:[copy]),
-                        ShortcutGroup(title:"편집 › 찾기",items:[ShortcutItem(title:"다음 찾기",keys:"⌘G",enabled:false)])],
+                        ShortcutGroup(path:["편집","찾기"],items:[ShortcutItem(title:"다음 찾기",keys:"⌘G",enabled:false)])],
               "AX deduplication prefers enabled commands and preserves disabled menu items")
         check(menu[3].matches(copy) && !menu[8].matches(copy) &&
               !menu[3].matches(ShortcutItem(title:"복사",keys:"⌘X")) &&

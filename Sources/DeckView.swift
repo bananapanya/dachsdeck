@@ -19,17 +19,17 @@ struct WindowLine: View {
                 ItemIcon(row: row)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(model.name(row)).font(.system(size:14,weight:.medium)).lineLimit(1).truncationMode(.middle)
-                        .foregroundStyle(selected ? Color.white : Color.primary)
+                        .foregroundStyle(Color.primary)
                     HStack(spacing: 6) {
                         Text(row.app).lineLimit(1).layoutPriority(1)
                         Circle().frame(width: 2.5,height: 2.5)
                         Text(row.screen(model.screens)?.name ?? (row.bounds.isEmpty ? "위치 미확인" : "디스플레이 미확인")).lineLimit(1)
-                    }.font(.system(size: 11.5)).foregroundStyle(selected ? Color(hex:0xBDDBFF) : Color.muted)
+                    }.font(.system(size: 11.5)).foregroundStyle(Color.muted)
                 }
                 Spacer(minLength: 1)
                 if let number = model.favorite(row) {
                     Label(String(number),systemImage:"star.fill").font(.system(size:11,weight:.medium))
-                        .foregroundStyle(selected ? Color.white : Color.accent)
+                        .foregroundStyle(Color.accent)
                 }
                 if !model.hold && model.excludedFromSwitch(row) {
                     Image(systemName:"eye.slash").font(.system(size:12)).foregroundStyle(Color.muted)
@@ -40,7 +40,7 @@ struct WindowLine: View {
                 }
                 if let badge = row.status(model.screens) {
                     HStack(spacing:4) { Image(systemName:statusSymbol); Text(badge) }
-                        .font(.system(size:11.5)).foregroundStyle(selected ? Color.white : row.lost(model.screens) ? Color.warm : Color.muted).fixedSize()
+                        .font(.system(size:11.5)).foregroundStyle(row.lost(model.screens) ? Color.warm : Color.muted).fixedSize()
                 }
             }.frame(maxHeight:.infinity).contentShape(Rectangle())
                 .onTapGesture(count: 2) { model.clearGroup(); model.choose(row); model.activate() }
@@ -51,8 +51,9 @@ struct WindowLine: View {
                 }.accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { model.clearGroup(); model.choose(row); model.activate() }
-            if (hovered || selected) && model.marked.isEmpty {
-                GlyphButton(name:"arrow.up.forward.square",title:"이 창 바로 열기",size:24,emphasized:selected,action:{ model.choose(row); model.activate() })
+            if model.marked.isEmpty {
+                GlyphButton(name:"arrow.up.forward.square",title:"이 창으로 전환",size:24,action:{ model.choose(row); model.activate() })
+                    .opacity(hovered || selected ? 1 : 0)
             }
             Button { model.mark(row) } label: {
                 ZStack {
@@ -61,7 +62,7 @@ struct WindowLine: View {
                         Text("\(index+1)").font(.system(size:11,weight:.bold,design:.rounded)).foregroundStyle(Color.paper)
                     } else {
                         Image(systemName: "plus.circle").font(.system(size:16,weight:.regular))
-                            .foregroundStyle(selected ? Color.white : hovered || !model.marked.isEmpty ? Color.accent : Color.faint.opacity(0.72))
+                            .foregroundStyle(selected || hovered || !model.marked.isEmpty ? Color.accent : Color.faint.opacity(0.72))
                     }
                 }.frame(width:26,height:30).contentShape(Rectangle())
             }.buttonStyle(.plain).focusable(false)
@@ -70,11 +71,15 @@ struct WindowLine: View {
         }
         .padding(.horizontal,11).frame(height:56)
         .background(RoundedRectangle(cornerRadius:7,style:.continuous)
-            .fill(selected ? Color(hex:0x315780) : hovered ? Color.primary.opacity(0.055) : .clear))
+            .fill(selected ? Color.selection : hovered ? Color.primary.opacity(0.055) : .clear))
+        .overlay(alignment:.leading) {
+            if selected { Capsule().fill(Color.accent).frame(width:3,height:30).padding(.leading,1) }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .onHover { hovered = $0 }
         .contextMenu {
-            Button("앞으로 꺼내기") { model.clearGroup(); model.choose(row); model.activate() }
-            Button("별명과 창 크기…  ⌘I") { model.inspect(row) }
+            Button("창으로 전환") { model.clearGroup(); model.choose(row); model.activate() }
+            Button("창 정보…") { model.inspect(row) }
             Menu("즐겨찾기") {
                 ForEach(1...9,id:\.self) { number in
                     let other = model.rows.first { $0.id == model.session.favorites[number] }
@@ -86,12 +91,12 @@ struct WindowLine: View {
                 Button("즐겨찾기 해제") { model.bookmark(row,number:nil) }.disabled(model.favorite(row) == nil)
             }
             Button("확대 / 원래 크기  ⌘E") { model.choose(row); model.executeDirect(.zoom) }
-            Button("이 화면 가운데로 가져오기") { model.bringHere(row) }.disabled(row.full)
+            Button("이 화면 가운데로 이동") { model.bringHere(row) }.disabled(row.full)
             Divider()
             Menu("창 관리") {
-                Button("이 앱 창 접기") { model.manageGroup(row,collapse:true,appOnly:true) }
-                Button("이 앱 창 펼치기") { model.manageGroup(row,collapse:false,appOnly:true) }
-                Button(model.session.minimized.isEmpty ? "이 창만 사용" : "집중 종료") {
+                Button("이 앱의 창 모두 최소화") { model.manageGroup(row,collapse:true,appOnly:true) }
+                Button("이 앱의 창 모두 복원") { model.manageGroup(row,collapse:false,appOnly:true) }
+                Button(model.session.minimized.isEmpty ? "다른 창 최소화" : "다른 창 복원") {
                     model.clearGroup(); model.choose(row); model.executeDirect(.concentrate)
                 }
             }
@@ -103,7 +108,7 @@ struct WindowLine: View {
                 model.toggleWindowExclusion(row)
             }.disabled(model.appExcluded(row))
             if model.ruleKey(row) != nil {
-                Button("이 앱의 창 규칙…") { model.openRules(for:row) }
+                Button("앱별 규칙…") { model.openRules(for:row) }
             }
             Divider()
             ForEach([Tile.left,.right,.fill]) { tile in
@@ -166,7 +171,7 @@ struct WindowList: View {
             if results.isEmpty {
                 VStack(spacing:12) {
                     Image(systemName: model.loading ? "hourglass" : "rectangle.on.rectangle.slash").font(.system(size:31,weight:.light))
-                    Text(model.loading ? "창을 찾고 있어요" : model.scope == .recovery && model.query.isEmpty ? "숨겨지거나 화면을 벗어난 창이 없어요" : "조건에 맞는 창이 없어요")
+                    Text(model.loading ? "창 검색 중…" : model.scope == .recovery && model.query.isEmpty ? "숨은 창 없음" : "일치하는 창 없음")
                         .font(.system(size:15,weight:.medium))
                     if !model.loading {
                         PadButton("모든 창 보기",solid:true,action:{ model.search(""); model.filter(.all); model.refresh() }) {
@@ -218,7 +223,7 @@ struct LayoutPanel: View {
                     }.fixedSize(horizontal:false,vertical:true).padding(.vertical, 6)
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).disabled(model.filling != nil).frame(maxWidth:220,alignment:.leading).help("배치할 디스플레이 선택")
                 Spacer()
-                GlyphButton(name:"clock.arrow.circlepath",title:"배치 이력  ⌘Y",action:{ model.hold = false; model.page = .timeline })
+                GlyphButton(name:"clock.arrow.circlepath",title:"배치 기록  ⌘Y",action:{ model.hold = false; model.page = .timeline })
                 GlyphButton(name:"arrow.uturn.backward",title:"마지막 배치 되돌리기  ⌘Z",enabled: !model.undoStack.isEmpty,action:model.undo)
             }.frame(height:51)
             Group {
@@ -235,7 +240,7 @@ struct LayoutPanel: View {
                     Text("빈 공간 채우기").font(.system(size:15,weight:.bold))
                     Label(model.name(fill.anchor),systemImage:"checkmark.circle.fill").foregroundStyle(Color.accent).lineLimit(1)
                     Color.line.frame(height:1)
-                    Text("목록에서 " + fill.other.rawValue + "에 놓을 창을 고르세요.").foregroundStyle(Color.muted)
+                    Text(fill.other.rawValue + "에 배치할 창 선택").foregroundStyle(Color.muted)
                     KeyHint(key:"↩",name:"배치")
                     KeyHint(key:"Esc",name:"첫 번째 창만 유지")
                 }.padding(.top,20)
@@ -253,14 +258,14 @@ struct LayoutPanel: View {
                         PadButton("창별 현재 위치를 작업 공간으로 저장",action:{ model.beginSave(profile:true) }) {
                             Text("작업 공간 저장").font(.system(size:12,weight:.medium)).frame(height:26).padding(.horizontal,4)
                         }
-                        PadButton("현재 조합 저장",action:{ model.beginSave() }) {
-                            Label("조합 저장",systemImage:"bookmark").font(.system(size:12,weight:.medium)).frame(height:26).padding(.horizontal,5)
+                        PadButton("선택한 배치 저장",action:{ model.beginSave() }) {
+                            Label("배치 저장",systemImage:"bookmark").font(.system(size:12,weight:.medium)).frame(height:26).padding(.horizontal,5)
                         }
                     } else {
                         PadButton("창 사이 간격 바꾸기",active:model.gap>0,action:model.toggleGap) {
                             HStack(spacing:5) {
                                 Image(systemName:"inset.filled.rectangle")
-                                Text(model.gap > 0 ? "간격 \(Int(model.gap))" : "간격 없음")
+                                Text(model.gap > 0 ? "간격 \(Int(model.gap)) pt" : "간격 없음")
                             }.font(.system(size:11.5,weight:.medium)).padding(.horizontal,6).frame(height:24)
                         }
                     }
@@ -282,7 +287,7 @@ struct LayoutPanel: View {
                     GlyphButton(name:"chevron.right",title:"다음 데스크탑",action: { model.changeSpace(1) })
                 }.frame(height:55)
             }
-        }.padding(.horizontal,18).background(.black.opacity(0.115))
+        }.padding(.horizontal,18).background(Color.chrome)
     }
     private func tileButton(_ tile:Tile) -> some View {
         PadButton(tile.rawValue,active:hover == tile,action:{ model.arrange(tile) }) {
@@ -343,7 +348,7 @@ struct DeckView: View {
     @ObservedObject var model: DeckModel
     var body: some View {
         VStack(spacing:0) {
-            header.frame(height:58)
+            header.frame(height:60).background(Color.chrome)
             Color.line.frame(height:1)
             HStack(spacing:0) {
                 WindowList(model:model).frame(maxWidth:.infinity)
@@ -356,32 +361,38 @@ struct DeckView: View {
     }
     var header: some View {
         HStack(spacing: 13) {
-            Image(systemName:"magnifyingglass").font(.system(size:17,weight:.medium)).foregroundStyle(Color.muted)
-            SearchBar(model:model).frame(height:25)
-            if !model.query.isEmpty {
-                GlyphButton(name:"xmark.circle.fill",title:"검색 지우기",action:{ model.search(""); model.focus() })
-            }
+            PanelMenus(model:model)
+            HStack(spacing:9) {
+                Image(systemName:"magnifyingglass").font(.system(size:15,weight:.medium)).foregroundStyle(Color.muted)
+                SearchBar(model:model).frame(height:25)
+                if !model.query.isEmpty {
+                    GlyphButton(name:"xmark.circle.fill",title:"검색 지우기",size:22,action:{ model.search(""); model.focus() })
+                }
+            }.padding(.horizontal,12).frame(height:35)
+                .background(Color.paper,in:RoundedRectangle(cornerRadius:8))
+                .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(model.query.isEmpty ? Color.line : Color.accent))
+                .onTapGesture { model.focus() }
             if model.demo {
-                PadButton("실제 창으로 전환",active:true,action: { model.show() }) {
-                    HStack(spacing: 4) { Text("체험"); Image(systemName:"arrow.up.right") }
+                PadButton("예시 모드 종료",active:true,action: { model.show() }) {
+                    HStack(spacing: 4) { Text("예시 모드 종료"); Image(systemName:"arrow.up.right") }
                         .font(.system(size:11.5,weight:.medium)).padding(.horizontal,9).frame(height:25)
                 }.fixedSize()
             }
-            WindowToolsMenu(model:model)
-            GlyphButton(name:model.style.symbol,title:"창 전환 방식",action:model.openSwitcherSettings)
-            Color.line.frame(width:1,height:21)
             HStack(spacing: 2) {
                 GlyphButton(name:"gearshape",title:"설정  ⌘,",action:model.openSettings)
                 GlyphButton(name:"questionmark.circle",title:"사용법",action:{ model.hold = false; model.page = .guide })
                 GlyphButton(name:"xmark",title:"닫기  Esc",action:model.cancel)
             }
-        }.padding(.leading,24).padding(.trailing,15)
+        }.padding(.horizontal,16)
     }
     private var actionTitle: String {
         if model.filling != nil { return "빈칸 채우기" }
         if model.multiple { return "\(model.marked.count)개 배치" }
         if model.destination != nil && model.destination != model.current?.screen(model.screens)?.id { return "여기로 이동" }
-        if model.current?.recoverable(model.screens) == true { return "꺼내기" }
+        if let row = model.current {
+            if row.lost(model.screens) { return "화면으로 이동" }
+            if row.minimized || row.hidden { return "창 복원" }
+        }
         return "창 전환"
     }
     private var footer: some View {
@@ -397,18 +408,18 @@ struct DeckView: View {
                 KeyHint(key:"↑ ↓",name:"창 선택")
                 KeyHint(key:"esc",name:"건너뛰기")
             } else if model.marked.count == 1 {
-                Text("함께 배치할 창을 하나 더 고르세요").font(.system(size:13)).foregroundStyle(Color.accent)
+                Text("함께 배치할 창을 하나 더 선택하세요").font(.system(size:13)).foregroundStyle(Color.accent)
             } else {
                 KeyHint(key:"↑ ↓",name:"선택")
                 KeyHint(key:"⇧ ↩",name:"여러 창 선택")
                 if model.multiple { KeyHint(key:"esc",name:"선택 해제") }
-                else if model.demo { KeyHint(key:"⌥ Tab",name:"전환 체험") }
-                else { KeyHint(key:"⌘ ← →",name:"반반 배치") }
+                else if model.demo { KeyHint(key:"⌥ Tab",name:"창 전환") }
+                else { KeyHint(key:"⌘ ← →",name:"좌우 배치") }
             }
             Spacer(minLength:0)
-            if !model.library.isEmpty && model.message.isEmpty && !model.hold {
-                PadButton("저장한 조합 불러오기",action:{ model.openLibrary() }) {
-                    Label("저장한 조합",systemImage:"bookmark.fill").font(.system(size:12)).frame(height:30).padding(.horizontal,6)
+            if !model.library.isEmpty && model.message.isEmpty && !model.hold && model.marked.isEmpty {
+                PadButton("저장한 배치 불러오기",action:{ model.openLibrary() }) {
+                    Label("저장한 배치",systemImage:"bookmark.fill").font(.system(size:12)).frame(height:30).padding(.horizontal,6)
                 }
             }
             if model.hold {
@@ -422,6 +433,6 @@ struct DeckView: View {
                         .font(.system(size:13,weight:.bold)).frame(minWidth:87).frame(height:33).padding(.horizontal,12)
                 }.disabled(model.current == nil && !model.multiple)
             }
-        }.padding(.horizontal,20).background(Color.black.opacity(0.1))
+        }.padding(.horizontal,20).background(Color.chrome)
     }
 }

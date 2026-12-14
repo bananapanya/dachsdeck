@@ -17,12 +17,9 @@ struct RootView: View {
             case .welcome: Intro(model:model)
             case .deck: DeckView(model:model)
             case .guide: Guide(model:model)
-            case .settings: SettingsView(model:model)
-            case .rules: RulesView(model:model)
-            case .commands: CommandsView(model:model)
+            case .settings, .rules, .commands, .advanced: SettingsView(model:model)
             case .library: LibraryView(model:model)
             case .nameSet: NameSetView(model:model)
-            case .advanced: AdvancedSettings(model:model,updater:model.updater)
             case .timeline: TimelineView(model:model)
             case .inspector: WindowInspector(model:model)
             }
@@ -48,7 +45,7 @@ private struct Intro: View {
             Spacer()
             BannerIcon(size:113)
             Text("DachsDeck").font(.system(size:27,weight:.bold)).tracking(-0.6)
-            Text("창을 찾고 정렬하려면 손쉬운 사용을 허용해 주세요.")
+            Text("창 검색과 배치에 손쉬운 사용 권한이 필요합니다.")
                 .font(.system(size:15)).padding(.top,10)
             VStack(alignment:.leading,spacing:0) {
                 line("창 검색",model.prefs.searchHint)
@@ -56,25 +53,25 @@ private struct Intro: View {
                 line("최근 창 전환",model.prefs.cycle.rawValue)
                 if model.prefs.rescue {
                     Color.line.frame(height:1)
-                    line("최소화되거나 숨은 창 찾기","⌃⌥R")
+                    line("숨은 창 찾기","⌃⌥R")
                 }
                 if model.prefs.guideEnabled {
                     Color.line.frame(height:1)
-                    line("현재 앱과 Mac 단축키 보기","⌘ 길게 누르기")
+                    line("단축키 보기","⌘ 길게 누르기")
                 }
             }.frame(width:374).padding(.horizontal,14).padding(.vertical,3)
                 .background(.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:9))
                 .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(Color.line)).padding(.vertical,22)
             HStack(spacing:10) {
-                PadButton("먼저 체험하기",solid:true,action:{ model.show(preview:true) }) {
-                    Text("먼저 체험하기").frame(width:124,height:33)
+                PadButton("예시 창으로 연습",solid:true,action:{ model.show(preview:true) }) {
+                    Text("예시 창으로 연습").frame(width:124,height:33)
                 }
                 PadButton("손쉬운 사용 설정 열기",primary:true,action:model.request) {
                     Text("손쉬운 사용 설정 열기…").fontWeight(.medium).frame(width:175,height:33)
                 }
             }
             Spacer()
-            Label("메뉴 막대의 겹친 창 아이콘을 클릭하면 다시 열립니다.",systemImage:"rectangle.stack")
+            Label("메뉴 막대 아이콘 클릭으로 열기 · 우클릭으로 메뉴 보기",systemImage:"rectangle.stack")
                 .font(.system(size:12)).foregroundStyle(Color.muted).padding(.bottom,23)
         }
     }
@@ -94,39 +91,56 @@ private struct Guide: View {
             HStack(spacing:10) {
                 GlyphButton(name:"chevron.left",title:"돌아가기",action:model.goBack)
                 Text("DachsDeck 사용법").font(.system(size:20,weight:.bold))
-                PadButton("단축키와 제스처",solid:true,action:model.openCommands) {
-                    Label("단축키와 제스처",systemImage:"hand.draw").padding(.horizontal,12).frame(height:30)
+                PadButton("단축키 설정",solid:true,action:model.openCommands) {
+                    Label("단축키 설정",systemImage:"hand.draw").padding(.horizontal,12).frame(height:30)
                 }
                 Spacer()
                 BannerIcon(size:45)
             }
             if !model.failedKeys.isEmpty {
-                Text("등록하지 못한 단축키  " + model.failedKeys.joined(separator:"  ") + "   ·   메뉴 막대 아이콘으로 열 수 있습니다.")
+                Text("등록하지 못한 단축키  " + model.failedKeys.joined(separator:"  ") + "")
                     .font(.system(size:12)).foregroundStyle(Color.warm)
             }
-            HStack(alignment:.top,spacing:35) {
-                VStack(alignment:.leading,spacing:12) {
-                    heading("창 찾기")
-                    item("빠르게 전환", model.switchCycle.rawValue)
-                    item("이 화면 가운데로 가져오기", "⌘ ↩")
-                    item("검색 패널 열기", model.prefs.searchHint)
-                    item("다시 찾기 / 같은 앱 / 전체", "⌘ 1 / 2 / 0")
-                    item("선택한 창 꺼내기", "↩  또는 더블 클릭")
-                    item("검색 지우기 · 닫기", "esc")
-                    note("전환 중  V 보기 · G 앱별 묶기 · E 접기/펼치기 · I 이 창만\n방향키 배치 · ⇧ 방향키 두 창 나란히 · X 맞바꾸기\nN 최소화 · H 앱 숨김 · W 창 닫기")
-                }
-                VStack(alignment:.leading,spacing:12) {
-                    heading("정렬과 이동")
-                    item("함께 배치할 창 선택", "⇧ ↩  또는 ⊕")
-                    item("좌우 배치 / 채우기 / 가운데", "⌘ ← → / ↑ / ↓")
-                    item("다음 모니터로 이동", "⌘ M")
-                    item("배치 되돌리기", "⌘ Z")
-                    item("선택한 조합 저장 / 불러오기", "⌘ S / ⌘ B")
-                    item("데스크탑 전환", "⌃ ← →")
-                    note("창 도구  그룹 접기/펼치기 · ⌘F 이 창만 사용\n⌘I 별명·크기 · ⌘E 확대/복귀 · ⌘Y 배치 이력\n⌘⇧ 방향키 이웃 창 전환")
-                }
-            }.padding(.top,22)
-            Spacer()
+            HStack(alignment:.top,spacing:22) {
+                VStack(alignment:.leading,spacing:11) {
+                    heading("창 검색")
+                    item("창 목록 열기", model.prefs.searchHint)
+                    if model.prefs.rescue { item("숨은 창 찾기","⌃⌥R") }
+                    item("전체 / 숨은 창 / 같은 앱", "⌘ 0 / 1 / 2")
+                    item("창 선택", "↑ ↓")
+                    item("선택한 창으로 전환", "↩")
+                    item("창 정보", "⌘ I")
+                    item("정렬 순서 변경", "⌘ O")
+                    item("검색 지우기 / 닫기", "Esc")
+                    if model.prefs.guideEnabled { item("단축키 보기","⌘ 길게 누르기") }
+                }.frame(maxWidth:.infinity)
+                Color.line.frame(width:1)
+                VStack(alignment:.leading,spacing:11) {
+                    heading("창 배치")
+                    item("여러 창 선택","⇧ ↩")
+                    item("좌우 절반","⌘ ← →")
+                    item("화면 채우기","⌘ ↑")
+                    item("가운데 정렬","⌘ ↓")
+                    item("이 화면으로 이동","⌘ ↩")
+                    item("다음 모니터","⌘ M")
+                    item("저장 / 불러오기","⌘ S / ⌘ B")
+                    item("배치 되돌리기","⌘ Z")
+                    item("배치 기록","⌘ Y")
+                }.frame(maxWidth:.infinity)
+                Color.line.frame(width:1)
+                VStack(alignment:.leading,spacing:11) {
+                    heading("창 전환 중 · " + model.switchCycle.rawValue)
+                    item("보기 방식 변경","V")
+                    item("앱별로 묶기","G")
+                    item("묶음 펼치기 / 접기","E")
+                    item("다른 창 최소화 / 복원","I")
+                    item("두 창 나란히 배치","⇧ 방향키")
+                    item("두 창 맞바꾸기","X")
+                    item("최소화 / 앱 숨기기","N / H")
+                    item("창 닫기","W")
+                    item("창 검색으로 이동","Space")
+                }.frame(maxWidth:.infinity)
+            }.padding(.vertical,20)
             Color.line.frame(height:1)
             HStack(spacing:11) {
                 Circle().fill(model.access ? Color.accent : Color.warm).frame(width:7,height:7)
@@ -147,10 +161,6 @@ private struct Guide: View {
         }.padding(.horizontal,35).padding(.vertical,24)
     }
     func heading(_ title: String) -> some View { Text(title).font(.system(size:15,weight:.semibold)).foregroundStyle(Color.accent) }
-    func note(_ text: String) -> some View {
-        Text(text).font(.system(size:12.5)).foregroundStyle(Color.muted).lineSpacing(4)
-            .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading).padding(.top,10)
-    }
     func item(_ name: String, _ keys: String) -> some View {
         HStack {
             Text(name).font(.system(size:13.5,weight:.medium))

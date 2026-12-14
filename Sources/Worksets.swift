@@ -128,7 +128,7 @@ extension DeckModel {
             draftName = selected.name
         } else {
             guard multiple else { feedback("⊕로 창을 2개 이상 고르세요"); return }
-            guard library.count < Shelf.capacity else { feedback("조합 9개가 가득 찼어요. ⌘B에서 하나를 지워 주세요"); return }
+            guard library.count < Shelf.capacity else { feedback("배치는 최대 9개까지 저장할 수 있습니다. ⌘B에서 기존 배치를 삭제하세요"); return }
             draftName = ""
         }
         deleting = false
@@ -138,9 +138,9 @@ extension DeckModel {
     }
     func save() {
         let name = String(draftName.trimmingCharacters(in:.whitespacesAndNewlines).prefix(28))
-        guard !name.isEmpty else { feedback("조합 이름을 입력하세요"); return }
+        guard !name.isEmpty else { feedback("배치 이름을 입력하세요"); return }
         guard !library.contains(where:{ (!renaming || $0.id != setID) && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }) else {
-            feedback("같은 이름이 있어요. 다른 이름을 입력하세요"); return
+            feedback("이미 사용 중인 이름입니다"); return
         }
         if renaming {
             guard let i = setIndex else { return }
@@ -164,7 +164,7 @@ extension DeckModel {
             page = .deck
             focus()
         }
-        feedback(demo ? "체험용 조합을 만들었어요" : "‘\(name)’ 조합을 이 Mac에 저장했어요")
+        feedback(demo ? "예시 배치 저장됨" : "‘\(name)’ 배치 저장됨")
     }
     func deleteSet() {
         guard let index = setIndex else { return }
@@ -177,7 +177,7 @@ extension DeckModel {
         }
         if library.isEmpty { page = .deck; focus() }
         else { openLibrary(min(index,library.count-1)) }
-        feedback("조합을 삭제했어요")
+        feedback("배치 삭제됨")
     }
     func assign(_ row: WindowItem, to slot:Int) {
         guard let i = setIndex, var item = chosenSet, item.slots.indices.contains(slot),
@@ -206,6 +206,6 @@ extension DeckModel {
         destination = target?.id ?? mouseScreenID
         page = .deck
         focus()
-        feedback(target == nil ? "저장된 모니터가 없어 현재 화면을 선택했어요. 배치 전에 확인하세요" : "‘\(item.name)’ 미리보기 · ↩ 키로 배치하세요")
+        feedback(target == nil ? "저장한 모니터 연결 끊김 · 현재 모니터에 배치" : "‘\(item.name)’ 미리보기 · ↩ 키로 배치하세요")
     }
 }

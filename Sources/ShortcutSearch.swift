@@ -23,7 +23,7 @@ struct ShortcutSearch {
                 let initials = usesInitials ? Search.chosung(text) : ""
                 return terms.allSatisfy { text.contains($0) || initials.contains($0) }
             }
-            return items.isEmpty ? nil : ShortcutGroup(title:group.title,items:items)
+            return items.isEmpty ? nil : ShortcutGroup(path:group.path,items:items)
         }
     }
 
@@ -79,7 +79,7 @@ struct ShortcutSearch {
     static func check(_ check:(Bool,String) -> Void) {
         let copy = ShortcutItem(title:"복사하기",keys:"⌘C",action:.mac(MacKey(code:8,flags:.maskCommand)),enabled:false)
         let groups = [
-            ShortcutGroup(title:"편집 › 텍스트",items:[copy,.init(title:"서식 복사",keys:"⇧⌘C")]),
+            ShortcutGroup(path:["편집","텍스트"],items:[copy,.init(title:"서식 복사",keys:"⇧⌘C")]),
             ShortcutGroup(title:"System",items:[.init(title:"Spotlight 검색",keys:"⌘Space"),
                                                .init(title:"영역 캡처",keys:"⇧⌘4"),.init(title:"Mission Control",keys:"⌃↑"),
                                                .init(title:"좌측 절반",keys:"fn⌃←")]),

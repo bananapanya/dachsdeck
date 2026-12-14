@@ -130,8 +130,8 @@ struct SwitchStage:View {
                     Image(systemName:model.session.minimized.isEmpty ? "rectangle.center.inset.filled" : "rectangle.stack")
                         .frame(width:26,height:28).foregroundStyle(model.session.minimized.isEmpty ? .white.opacity(0.64) : blue)
                         .contentShape(Rectangle())
-                }.help(model.session.minimized.isEmpty ? "이 창만 사용  I" : "집중 종료  I")
-                    .accessibilityLabel(model.session.minimized.isEmpty ? "이 창만 사용" : "집중 종료")
+                }.help(model.session.minimized.isEmpty ? "다른 창 최소화  I" : "다른 창 복원  I")
+                    .accessibilityLabel(model.session.minimized.isEmpty ? "다른 창 최소화" : "다른 창 복원")
             }
             Button {
                 model.setGrouping(model.groupMode == .apps ? .windows : .apps)
@@ -147,7 +147,7 @@ struct SwitchStage:View {
                             .frame(width:30,height:27).foregroundStyle(style == look ? .white : .white.opacity(0.65))
                             .background(.white.opacity(look == style ? 0.19 : 0),in:RoundedRectangle(cornerRadius:7))
                             .contentShape(Rectangle())
-                    }.help(look.rawValue + "  ·  V").accessibilityLabel(look.rawValue)
+                    }.help(look.label + "  ·  V").accessibilityLabel(look.label)
                 }
             }
         }.buttonStyle(.plain).font(.system(size:12,weight:.medium))

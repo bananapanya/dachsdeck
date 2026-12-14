@@ -112,19 +112,19 @@ extension DeckModel {
         }
         guard !demo, !testing, item.launch == true, item.frames != nil,
               item.frames?.allSatisfy({ $0.display(screens) != nil }) == true else {
-            commandNotice("조합의 창과 모니터를 확인하세요 · ⌘B")
+            commandNotice("저장한 창과 모니터를 확인하세요 · ⌘B")
             return
         }
         let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         let missing = Set(item.slots.compactMap(\.bundle)).subtracting(running)
         guard !missing.isEmpty else { commandNotice("⌘B에서 연결할 창을 선택하세요"); return }
         let urls = missing.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier:$0) }
-        guard urls.count == missing.count else { commandNotice("설치되지 않은 앱이 있어요"); return }
+        guard urls.count == missing.count else { commandNotice("설치되지 않은 앱이 있습니다"); return }
         let displays = screens
         busy = true
         if panelVisible() { close() }
         launching = missing
-        commandNotice("‘\(item.name)’ 앱을 열고 있어요")
+        commandNotice("‘\(item.name)’ 앱 실행 중…")
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
         for url in urls { NSWorkspace.shared.openApplication(at:url,configuration:config) { _,_ in } }
@@ -189,7 +189,7 @@ extension DeckModel {
     }
     func restore(at index:Int) {
         let moves = timeline(at:index)
-        guard !moves.isEmpty else { feedback("지금 복원할 수 있는 창이 없어요"); return }
+        guard !moves.isEmpty else { feedback("복원할 창 없음"); return }
         page = .deck
         run(moves)
     }

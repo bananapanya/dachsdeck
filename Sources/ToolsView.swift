@@ -1,13 +1,65 @@
 import SwiftUI
 
+struct PanelMenus:View {
+    @ObservedObject var model:DeckModel
+    var body:some View {
+        HStack(spacing:12) {
+            Menu {
+                Button("DachsDeck 정보 및 업데이트…") { model.selectSettings(.files) }
+                Divider()
+                Button("설정…",action:model.openSettings).keyboardShortcut(",")
+                Button("단축키 설정…",action:model.openCommands)
+                Button("DachsDeck 사용법") { model.hold = false; model.page = .guide }
+                Divider()
+                Button("DachsDeck 종료") { NSApp.terminate(nil) }.keyboardShortcut("q")
+            } label: {
+                Text("DachsDeck").fontWeight(.semibold)
+            }
+            FileMenu(model:model)
+            Menu("보기") {
+                ForEach(Scope.allCases,id:\.self) { scope in
+                    Button { model.filter(scope) } label: {
+                        if model.scope == scope { Label(scope.rawValue,systemImage:"checkmark") }
+                        else { Text(scope.rawValue) }
+                    }
+                }
+                Divider()
+                Menu("정렬 순서") { OrderOptions(model:model) }
+                Button("새로고침") { model.refresh() }.disabled(model.demo).keyboardShortcut("r")
+                Divider()
+                Button("창 전환 설정…",action:model.openSwitcherSettings)
+                Button("앱별 규칙…") { model.openRules() }
+            }
+            WindowToolsMenu(model:model)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .font(.system(size:13)).tint(.primary)
+    }
+}
+
+private struct FileMenu:View {
+    @ObservedObject var model:DeckModel
+    var body:some View {
+        Menu {
+            Button("저장한 배치…") { model.openLibrary() }.keyboardShortcut("b").disabled(model.library.isEmpty)
+            Button("배치 저장…") { model.beginSave() }.keyboardShortcut("s").disabled(!model.multiple)
+            Button("현재 작업 공간 저장…") { model.beginSave(profile:true) }.disabled(!model.multiple)
+            Divider()
+            Button("설정 가져오기…") { model.transferSettings(importing:true) }.disabled(model.demo || model.busy)
+            Button("설정 내보내기…") { model.transferSettings(importing:false) }.disabled(model.demo || model.busy)
+            Divider()
+            Button("창 목록 닫기",action:model.cancel).keyboardShortcut("w")
+        } label: { Text("파일") }.menuStyle(.borderlessButton).fixedSize()
+    }
+}
+
 struct WindowToolsMenu:View {
     @ObservedObject var model:DeckModel
     var body:some View {
         Menu {
             if let row = model.current {
-                Button("별명과 창 크기…  ⌘I") { model.inspect(row) }
-                Button("확대 / 원래 크기  ⌘E") { model.executeDirect(.zoom) }
-                Menu("방향으로 전환  ⌘⇧") {
+                Button("창 정보…") { model.inspect(row) }.keyboardShortcut("i")
+                Button("확대 / 원래 크기") { model.executeDirect(.zoom) }.keyboardShortcut("e")
+                Menu("인접한 창으로 전환  ⌘⇧") {
                     ForEach(Compass.allCases,id:\.self) { side in
                         Button(side.rawValue) { model.executeDirect(.neighbor(side)) }
                     }
@@ -16,8 +68,8 @@ struct WindowToolsMenu:View {
             if let row = model.current {
                 Divider()
                 let target = model.multiple ? "선택한 그룹" : row.app
-                Button(target + " 창 접기") { model.manageGroup(row,collapse:true) }
-                Button(target + " 창 펼치기") { model.manageGroup(row,collapse:false) }
+                Button(target + " 창 모두 최소화") { model.manageGroup(row,collapse:true) }
+                Button(target + " 창 모두 복원") { model.manageGroup(row,collapse:false) }
             }
             Menu("즐겨찾기  ⌥1–9") {
                 ForEach(1...9,id:\.self) { number in
@@ -28,17 +80,15 @@ struct WindowToolsMenu:View {
                 }
             }
             Divider()
-            Button(model.session.minimized.isEmpty ? (model.multiple ? "선택한 그룹만 사용  ⌘F" : "이 창만 사용  ⌘F") : "집중 모드 종료  ⌘F") {
+            Button(model.session.minimized.isEmpty ? (model.multiple ? "선택 외 창 최소화" : "다른 창 최소화") : "다른 창 복원") {
                 model.executeDirect(.concentrate)
-            }
-            Button("모든 창을 포인터 화면으로 모으기") { model.executeDirect(.gather) }
-            Button("배치 이력 보기  ⌘Y") { model.hold = false; model.page = .timeline }
-            Divider()
-            Button("현재 작업 공간 저장…") { model.beginSave(profile:true) }.disabled(!model.multiple)
-            Button("저장한 조합과 작업 공간…  ⌘B") { model.openLibrary() }
+            }.keyboardShortcut("f")
+            Button("이 화면에 창 모으기") { model.executeDirect(.gather) }
+            Button("배치 기록…") { model.hold = false; model.page = .timeline }.keyboardShortcut("y")
+            Button("배치 되돌리기",action:model.undo).keyboardShortcut("z").disabled(model.undoStack.isEmpty)
         } label: {
-            Label(model.session.minimized.isEmpty ? "창 도구" : "집중 중",systemImage:"rectangle.3.group")
-        }.menuStyle(.borderlessButton).fixedSize().foregroundStyle(Color.accent)
+            Text("창")
+        }.menuStyle(.borderlessButton).fixedSize()
     }
 }
 
@@ -48,7 +98,7 @@ struct WindowInspector:View {
         VStack(alignment:.leading,spacing:17) {
             HStack {
                 GlyphButton(name:"chevron.left",title:"돌아가기",action:model.goBack)
-                Text("별명과 창 크기").font(.system(size:20,weight:.bold))
+                Text("창 정보").font(.system(size:20,weight:.bold))
                 Spacer()
                 BannerIcon(size:36)
             }
@@ -76,7 +126,7 @@ struct WindowInspector:View {
                         }.help(model.rows.first(where:{ $0.id == model.session.favorites[n] }).map { model.name($0) } ?? "비어 있음")
                     }
                 }
-                Text("별명과 즐겨찾기는 이 창이 열려 있는 동안 유지됩니다. 번호를 다시 누르면 해제합니다.")
+                Text("창을 닫거나 앱을 종료하면 별명과 즐겨찾기가 삭제됩니다.")
                     .font(.system(size:12)).foregroundStyle(Color.muted)
                 Color.line.frame(height:1)
                 HStack {
@@ -97,7 +147,7 @@ struct WindowInspector:View {
                     Button("크기 적용",action:model.resizeWindow).disabled(row.full)
                 }.textFieldStyle(.roundedBorder)
                 Text(model.message).foregroundStyle(Color.accent).frame(height:32)
-            } else { Text("이 창을 다시 찾을 수 없어요") }
+            } else { Text("창을 찾을 수 없습니다") }
         }.frame(width:540).padding(28).background(Color.primary.opacity(0.035),in:RoundedRectangle(cornerRadius:15))
     }
 }
@@ -110,13 +160,13 @@ struct TimelineView:View {
         VStack(spacing:0) {
             HStack {
                 GlyphButton(name:"chevron.left",title:"돌아가기",action:model.goBack)
-                Text("배치 이력").font(.system(size:20,weight:.bold))
+                Text("배치 기록").font(.system(size:20,weight:.bold))
                 Spacer()
-                Text("최근 \(model.undoStack.count)회  ·  이번 실행 동안만 보관").foregroundStyle(Color.muted)
+                Text("최근 \(model.undoStack.count)회  ·  앱 종료 시 삭제").foregroundStyle(Color.muted)
             }.padding(.horizontal,24).frame(height:65)
             Color.line.frame(height:1)
             if model.undoStack.isEmpty {
-                ContentUnavailableView("아직 배치 이력이 없어요",systemImage:"clock.arrow.circlepath",
+                ContentUnavailableView("배치 기록 없음",systemImage:"clock.arrow.circlepath",
                                        description:Text("창을 배치하면 이전 위치가 여기에 표시됩니다."))
             } else {
                 let moves = model.timeline(at:position)
@@ -167,7 +217,7 @@ struct TimelineView:View {
                 }
                 Color.line.frame(height:1)
                 HStack {
-                    Text("닫힌 창과 분리된 화면은 건너뜁니다. 복원한 배치도 ⌘Z로 되돌릴 수 있습니다.").foregroundStyle(Color.muted)
+                    Text("닫힌 창과 연결이 끊긴 모니터는 제외됩니다.").foregroundStyle(Color.muted)
                     Spacer()
                     PadButton("이 시점으로 복원",primary:true,action:{ model.restore(at:position) }) {
                         Text("이 시점으로 복원").fontWeight(.semibold).padding(.horizontal,18).frame(height:34)

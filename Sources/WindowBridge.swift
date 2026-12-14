@@ -293,7 +293,7 @@ enum WindowBridge {
             guard actions.count == 2, actions.allSatisfy({ action in
                 guard let node = action.window.ax, let live = frame(node) else { return false }
                 return close(live,action.window.bounds) && (value(node,"AXFullScreen") as? Bool) != true
-            }) else { report.errors.append("창 상태가 바뀌어 맞바꾸기를 취소했어요"); return report }
+            }) else { report.errors.append("창 상태 변경으로 맞바꾸기 취소"); return report }
         }
         // Raise the first item last so it ends up focused after a group layout.
         for action in actions.reversed() {
@@ -301,7 +301,7 @@ enum WindowBridge {
             guard let node = row.ax else { continue }
             if quiet {
                 guard DispatchQueue.main.sync(execute: { Display.connected == screens }) else {
-                    report.errors.append("모니터 구성이 바뀌어 자동 배치를 중단했어요")
+                    report.errors.append("모니터 구성 변경으로 자동 배치 중단")
                     break
                 }
                 guard row.canAutoPlace, let app = NSRunningApplication(processIdentifier:row.pid),
@@ -338,7 +338,7 @@ enum WindowBridge {
                 guard let node = prior.window.ax, let restored = setFrame(node,target:prior.target) else { return true }
                 return !close(restored,prior.target)
             }
-            let message = report.previous.isEmpty ? "두 창을 맞바꿀 수 없어 배치를 취소했어요" : "일부 창을 복원하지 못했어요 · 패널에서 ⌘Z로 다시 시도하세요"
+            let message = report.previous.isEmpty ? "맞바꾸기 실패 · 배치 취소" : "일부 창 복원 실패 · 창 목록에서 ⌘Z로 다시 시도하세요"
             report.errors.insert(message,at:0)
         }
         return report

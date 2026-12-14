@@ -73,22 +73,68 @@ struct ShortcutSheet: View {
     @ObservedObject var search = ShortcutSearchState()
     var perform: (ShortcutItem) -> Void = { _ in }
 
-    // Keep each menu together and give the next menu to the shortest column.
+    @LocalState private var selectedMenu:String?
+
+    static func menuNames(_ groups:[ShortcutGroup]) -> [String] {
+        var seen = Set<String>()
+        return groups.map(\.menu).filter { seen.insert($0).inserted }
+    }
+    static func inMenu(_ menu:String?, _ groups:[ShortcutGroup]) -> [ShortcutGroup] {
+        guard let menu else { return groups }
+        return groups.filter { $0.menu == menu }
+    }
+
+    // Balance contiguous runs, keeping each top-level menu with its submenus.
     static func columns(_ groups:[ShortcutGroup], count:Int) -> [[ShortcutGroup]] {
-        let n = max(1,min(count,groups.count))
-        var result = Array(repeating:[ShortcutGroup](),count:n)
-        var heights = Array(repeating:0,count:n)
+        var menus = [[ShortcutGroup]]()
         for group in groups {
-            let i = heights.indices.min { heights[$0] < heights[$1] } ?? 0
-            result[i].append(group)
-            heights[i] += group.items.count + 2
+            if menus.last?.first?.menu != group.menu { menus.append([]) }
+            menus[menus.count-1].append(group)
+        }
+        guard !menus.isEmpty else { return [] }
+        let n = max(1,min(count,menus.count))
+        let heights = menus.map { $0.reduce(0) { $0 + $1.items.count + 2 } }
+        var remaining = heights.reduce(0,+)
+        var result = [[ShortcutGroup]]()
+        var index = 0
+        for columnsLeft in (1...n).reversed() {
+            var column = [ShortcutGroup]()
+            var used = 0
+            let goal = Double(remaining) / Double(columnsLeft)
+            while index <= menus.count - columnsLeft {
+                let next = used + heights[index]
+                if used > 0 && columnsLeft > 1 && abs(Double(next)-goal) > abs(Double(used)-goal) { break }
+                column += menus[index]
+                used = next
+                index += 1
+            }
+            remaining -= used
+            result.append(column)
         }
         return result
     }
 
+    private func navigation(_ menus:[String]) -> some View {
+        ScrollView(.horizontal,showsIndicators:false) {
+            HStack(spacing:5) {
+                menuButton(nil)
+                ForEach(menus,id:\.self) { menu in menuButton(menu) }
+            }.padding(.horizontal,16)
+        }.frame(height:44).background(Color.chrome)
+            .overlay(alignment:.bottom) { Color.line.frame(height:1) }
+    }
+    private func menuButton(_ menu:String?) -> some View {
+        let active = menu == selectedMenu
+        return PadButton(menu ?? "전체",active:active,action:{ selectedMenu = menu }) {
+            Text(menu ?? "전체").font(.system(size:13,weight:active ? .semibold : .regular))
+                .lineLimit(1).padding(.horizontal,11).frame(height:28)
+        }.accessibilityAddTraits(active ? .isSelected : [])
+    }
+
     var body: some View {
         let filter = ShortcutSearch(search.query)
-        let app = groups.map { filter.filter($0) }
+        let menus = Self.menuNames(groups ?? [])
+        let app = groups.map { filter.filter(Self.inMenu(selectedMenu,$0)) }
         let mac = filter.filter(MacShortcuts.groups)
         return GeometryReader { geo in
             let macWidth = min(318,max(264,round(geo.size.width * 0.24)))
@@ -103,6 +149,7 @@ struct ShortcutSheet: View {
                     ScrollView {
                         VStack(spacing:0) {
                             appHeader(app,inline:false)
+                            if menus.count > 1 { navigation(menus) }
                             appMenus(app,width:geo.size.width)
                             macHeader(mac)
                             macMenus(mac)
@@ -112,22 +159,23 @@ struct ShortcutSheet: View {
                     HStack(spacing:0) {
                         VStack(spacing:0) {
                             appHeader(app,inline:inline)
-                            ScrollView { appMenus(app,width:appWidth) }.id(search.query)
+                            if menus.count > 1 { navigation(menus) }
+                            ScrollView { appMenus(app,width:appWidth) }.id(search.query).id(selectedMenu)
                         }.frame(width:appWidth)
                         Color.line.frame(width:1)
                         VStack(spacing:0) {
                             macHeader(mac)
                             ScrollView { macMenus(mac) }.id(search.query)
-                        }.frame(width:macWidth).background(Color.accent.opacity(0.045))
+                        }.frame(width:macWidth).background(Color.chrome)
                     }
                 }
                 Color.line.frame(height:1)
                 HStack(spacing:7) {
-                    Label("클릭하면 실행",systemImage:"cursorarrow.click")
+                    Label("클릭하여 실행",systemImage:"cursorarrow.click")
                     if geo.size.width > 760 {
                         if search.mode == .recording { Text("·  시스템 예약 키는 검색창에 직접 입력하세요") }
                         else if search.active { Text("·  ‘복사’ 또는 ‘cmd+c’처럼 입력하세요") }
-                        else { Text("·  검색창을 클릭하면 ⌘를 놓고 입력할 수 있어요") }
+                        else { Text("·  검색창 클릭 후 ⌘를 놓고 입력") }
                     }
                     Spacer()
                     if search.active {
@@ -137,7 +185,7 @@ struct ShortcutSheet: View {
                         }.buttonStyle(.plain).focusable(false)
                     } else {
                         KeyCap(text:"⌘")
-                        Text("키를 놓으면 닫힙니다").lineLimit(1)
+                        Text("놓으면 닫기").lineLimit(1)
                     }
                 }.font(.system(size:12)).foregroundStyle(Color.muted)
                     .padding(.horizontal,20).frame(height:40)
@@ -162,7 +210,7 @@ struct ShortcutSheet: View {
                 Button { search.begin(.typing) } label: {
                     Text(search.mode == .recording ? "키 조합을 누르세요" : ShortcutQueryField.prompt)
                         .frame(maxWidth:.infinity,minHeight:30,alignment:.leading).contentShape(Rectangle())
-                }.accessibilityLabel("기능명 또는 단축키 검색")
+                }.accessibilityLabel("메뉴, 명령 또는 단축키 검색")
             }
             Color.line.frame(width:1,height:16)
             Button { search.begin(search.mode == .recording ? .typing : .recording) } label: {
@@ -206,7 +254,7 @@ struct ShortcutSheet: View {
     }
 
     private var noResults: some View {
-        Text("일치하는 단축키가 없어요").font(.system(size:13)).foregroundStyle(Color.muted)
+        Text("검색 결과 없음").font(.system(size:13)).foregroundStyle(Color.muted)
             .frame(maxWidth:.infinity).padding(.vertical,36)
     }
 
@@ -230,8 +278,7 @@ struct ShortcutSheet: View {
                     Text("앱 메뉴를 읽는 중…")
                 } else {
                     Image(systemName:"menubar.rectangle").font(.system(size:28))
-                    Text("앱 메뉴에서 단축키를 찾지 못했어요.").fontWeight(.medium)
-                    Text("앱에서 직접 처리하는 단축키는 표시되지 않을 수 있습니다.").font(.system(size:12))
+                    Text("앱 메뉴에서 확인한 단축키 없음").fontWeight(.medium)
                 }
             }.multilineTextAlignment(.center).foregroundStyle(Color.muted)
                 .padding(20).frame(maxWidth:.infinity,minHeight:260)
@@ -243,8 +290,13 @@ struct ShortcutSheet: View {
             ForEach(groups.indices,id:\.self) { index in
                 let group = groups[index]
                 VStack(alignment:.leading,spacing:0) {
-                    Text(group.title).font(.system(size:13,weight:.bold)).foregroundStyle(Color.accent)
-                        .lineLimit(2).padding(.bottom,6)
+                    HStack(spacing:6) {
+                        if group.path.count > 1 {
+                            Image(systemName:"arrow.turn.down.right").font(.system(size:11))
+                        }
+                        Text(group.title).lineLimit(2)
+                    }.font(.system(size:13,weight:.semibold)).foregroundStyle(Color.accent)
+                    Color.line.frame(height:1).padding(.vertical,6)
                     ForEach(group.items.indices,id:\.self) { i in
                         ShortcutRow(item:group.items[i],perform:perform)
                     }
@@ -255,7 +307,7 @@ struct ShortcutSheet: View {
 }
 
 private struct ShortcutQueryField: NSViewRepresentable {
-    static let prompt = "기능명 또는 단축키 검색"
+    static let prompt = "메뉴, 명령 또는 단축키 검색"
     let search: ShortcutSearchState
 
     final class Coordinator: NSObject, NSTextFieldDelegate {

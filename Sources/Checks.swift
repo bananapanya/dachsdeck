@@ -138,6 +138,22 @@ extension DachsDeck {
         Shelf.store([],db)
         check(Shelf.load(db).isEmpty,"persistent deletion")
         db.removePersistentDomain(forName:dbName)
+        let navigation = DeckModel()
+        navigation.show(preview:true)
+        navigation.openSettings()
+        check(navigation.settingsSection == .general, "settings starts in General")
+        navigation.openCommands()
+        navigation.recording = .swap
+        for section in SettingsSection.sections.reversed() {
+            navigation.selectSettings(section)
+            check(navigation.settingsSection == section && navigation.recording == nil, "switch settings sections without stale recording")
+        }
+        navigation.goBack()
+        check(navigation.page == .deck, "settings returns to original panel in one step")
+        let status = statusMenu()
+        check(status.item(withTitle:"파일")?.submenu?.items.count == 2 &&
+              status.item(withTitle:"설정…")?.keyEquivalent == "," &&
+              status.items.last?.keyEquivalent == "q","status menu files and native shortcuts")
         checkSwitching(check)
         checkRules(check)
         checkCommands(check)
@@ -157,18 +173,20 @@ extension DachsDeck {
         print("PASS: \(checks) checks, \(Display.connected.count) connected display(s), AX = \(WindowBridge.permitted)")
         exit(0)
     }
+    private func savePreview(_ view:NSView,to path:URL) {
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in:view.bounds) else { exit(3) }
+        view.cacheDisplay(in:view.bounds,to:rep)
+        guard let data = rep.representation(using:.png,properties:[:]) else { exit(4) }
+        do { try data.write(to:path) } catch { print(error); exit(5) }
+        print(path.path, rep.pixelsWide, rep.pixelsHigh)
+    }
     private func render(_ folder: URL, index: Int) {
-        let names = ["Welcome","DachsDeck","Group","Guide","Settings","Worksets","Rescue","QuickSwitch","Swap","Rules","Pair","Shortcuts","Gestures","Scroll","MacKeys","Advanced","Inspector","Ratio","Timeline","Light","Fill","Profile","Overview","Aero","Strip","Single","Icons","List","Grouped","General"]
+        let names = ["Welcome","DachsDeck","Group","Guide","SwitchSettings","Worksets","Rescue","QuickSwitch","Swap","Rules","Pair","Shortcuts","Gestures","Scroll","MacKeys","Advanced","Inspector","Ratio","Timeline","Light","Fill","Profile","Overview","Aero","Strip","Single","Icons","List","Grouped","Settings"]
         DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
             guard let view = self.panel.contentView else { exit(2) }
-            view.layoutSubtreeIfNeeded()
-            view.displayIfNeeded()
-            guard let rep = view.bitmapImageRepForCachingDisplay(in:view.bounds) else { exit(3) }
-            view.cacheDisplay(in:view.bounds,to:rep)
-            guard let data = rep.representation(using:.png,properties:[:]) else { exit(4) }
-            let path = folder.appendingPathComponent(names[index]+".png")
-            do { try data.write(to:path) } catch { print(error); exit(5) }
-            print(path.path, rep.pixelsWide, rep.pixelsHigh)
+            self.savePreview(view,to:folder.appendingPathComponent(names[index]+".png"))
             switch index {
             case 0: self.model.show(preview:true)
             case 1:
@@ -176,7 +194,7 @@ extension DachsDeck {
                 self.model.mark(self.model.rows[0])
                 self.model.mark(self.model.rows[5])
             case 2: self.model.page = .guide
-            case 3: self.model.page = .settings
+            case 3: self.model.selectSettings(.switcher)
             case 4:
                 let m = self.model
                 m.sampleSets = [
@@ -273,9 +291,44 @@ extension DachsDeck {
                 self.model.openSettings()
                 self.model.settingsTab = .general
                 self.panel.setContentSize(NSSize(width:RootView.width,height:RootView.height))
-            default: exit(0)
+            default: self.renderShortcutGuide(folder); return
             }
             self.render(folder,index:index+1)
+        }
+    }
+
+    // Never read the user's menus or execute a command when rendering documentation.
+    private func renderShortcutGuide(_ folder:URL) {
+        func menu(_ path:[String],_ items:[(String,String)]) -> ShortcutGroup {
+            let target = AXUIElementCreateApplication(getpid())
+            return ShortcutGroup(path:path,items:items.map {
+                ShortcutItem(title:$0.0,keys:$0.1,action:.menu(target),enabled:!["⌘Z","⇧⌘Z","⌘V"].contains($0.1))
+            })
+        }
+        let groups = [
+            menu(["Finder"],[("설정…","⌘,"),("Finder 가리기","⌘H"),("기타 가리기","⌥⌘H")]),
+            menu(["파일"],[("새로운 Finder 윈도우","⌘N"),("새로운 폴더","⇧⌘N"),("새로운 탭","⌘T"),
+                          ("열기","⌘O"),("윈도우 닫기","⌘W"),("정보 가져오기","⌘I"),("복제","⌘D"),
+                          ("훑어보기","⌘Y"),("휴지통으로 이동","⌘⌫"),("찾기","⌘F")]),
+            menu(["편집"],[("실행 취소","⌘Z"),("실행 복귀","⇧⌘Z"),("복사하기","⌘C"),
+                          ("붙여넣기","⌘V"),("모두 선택","⌘A"),("이모티콘 및 기호","⌃⌘Space")]),
+            menu(["보기"],[("아이콘","⌘1"),("목록","⌘2"),("계층","⌘3"),("갤러리","⌘4"),
+                          ("사이드바 가리기","⌃⌘S"),("미리보기 보기","⇧⌘P"),("경로 막대 보기","⌥⌘P"),
+                          ("상태 막대 보기","⌘/"),("보기 옵션","⌘J"),("전체 화면 시작","⌃⌘F")]),
+            menu(["이동"],[("뒤로","⌘["),("앞으로","⌘]"),("상위 폴더","⌘↑"),("최근 항목","⇧⌘F"),
+                          ("문서","⇧⌘O"),("데스크탑","⇧⌘D"),("다운로드","⌥⌘L"),("홈","⇧⌘H"),
+                          ("AirDrop","⇧⌘R"),("응용 프로그램","⇧⌘A"),("폴더로 이동…","⇧⌘G")]),
+            menu(["윈도우"],[("최소화","⌘M"),("모두 최소화","⌥⌘M"),("이전 탭 보기","⌃⇧Tab"),("다음 탭 보기","⌃Tab")]),
+            menu(["윈도우","이동 및 크기 조절"],[("왼쪽","fn⌃←"),("오른쪽","fn⌃→"),("위쪽","fn⌃↑"),("아래쪽","fn⌃↓")])
+        ]
+        let icon = NSWorkspace.shared.icon(forFile:"/System/Library/CoreServices/Finder.app")
+        let sheet = ShortcutSheet(name:"Finder",icon:icon,groups:groups)
+        let panel = ShortcutPanel(area:CGRect(x:-30000,y:-30000,width:1360,height:940),sheet:sheet,theme:.dark)
+        panel.orderBack(nil)
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
+            guard let view = panel.contentView else { exit(2) }
+            self.savePreview(view,to:folder.appendingPathComponent("ShortcutGuide.png"))
+            exit(0)
         }
     }
 }

@@ -2,10 +2,10 @@ import AppKit
 import Carbon.HIToolbox
 
 enum InputTab: String, CaseIterable {
-    case shortcuts = "단축키", gestures = "방향 제스처", scroll = "스크롤", mac = "Mac 기본 키"
+    case shortcuts = "단축키", gestures = "제스처", scroll = "스크롤", mac = "Mac 단축키"
 }
 enum InputReset: String {
-    case tab = "이 탭 기본값 복원", all = "입력 설정 전체 복원", system = "모두 끄고 macOS에 맡기기"
+    case tab = "이 탭 기본값 복원", all = "입력 설정 전체 복원", system = "단축키·제스처·스크롤 모두 끄기"
 }
 
 struct InputSettings: Equatable, Codable {
@@ -141,7 +141,7 @@ extension DeckModel {
         }
         if !demo && access && commands.enabled && failedKeys.contains(key.label) {
             commitInputs(before,backup:backup)
-            feedback("\(key.label) 등록 실패 · 기존 단축키를 유지했어요")
+            feedback("\(key.label) 등록 실패 · 기존 단축키 유지")
         }
     }
     func confirmTransfer() {

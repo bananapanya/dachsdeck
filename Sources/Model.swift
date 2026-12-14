@@ -2,14 +2,14 @@ import SwiftUI
 import AppKit
 
 enum Scope: String, CaseIterable {
-    case all = "전체", recovery = "다시 찾기", same = "같은 앱"
+    case all = "전체", recovery = "숨은 창", same = "같은 앱"
 }
 
 enum Page { case welcome, deck, guide, settings, library, nameSet, rules, commands, inspector, timeline, advanced }
 final class DeckModel: ObservableObject {
     let testing = CommandLine.arguments.contains("--check") || CommandLine.arguments.contains("--render-demo")
     @Published var prefs: Preferences
-    @Published var settingsTab = SettingsTab.switcher
+    @Published var settingsTab = SettingsTab.general
     @Published var captureAllowed = false
     @Published var expandedApps = Set<pid_t>()
     var syncPanel:() -> Void = {}
@@ -36,8 +36,6 @@ final class DeckModel: ObservableObject {
     @Published var loginBusy = false
     @Published var loginError = ""
     var settingsReturn: Page = .deck
-    var rulesReturn: Page = .deck
-    var commandsReturn: Page = .settings
     @Published var recording: DeckCommand? { didSet { transferKey = nil } }
     @Published var transferKey: KeyTransfer?
     @Published var demoInputs = InputSettings(commands:CommandMap(enabled:true))
@@ -208,7 +206,7 @@ final class DeckModel: ObservableObject {
         ratio = nil
         if let i = marked.firstIndex(of: item.id) { marked.remove(at: i) }
         else if marked.count < 4 { marked.append(item.id) }
-        else { feedback("창은 한 번에 4개까지 선택할 수 있어요"); return }
+        else { feedback("한 번에 최대 4개까지 선택할 수 있습니다"); return }
         selected = marked.isEmpty ? item.id : marked.last
         if !multiple { destination = nil }
         if groupLayout.tiles.count != marked.count {
@@ -376,7 +374,7 @@ final class DeckModel: ObservableObject {
             // Never redirect a pending layout to another window if the highlighted one vanished.
             if hold && selected != nil {
                 hold = false
-                feedback("선택한 창이 사라져 전환을 취소했어요")
+                feedback("선택한 창이 닫혀 전환이 취소되었습니다")
             }
             selected = filtered.first?.id
         }
@@ -416,10 +414,8 @@ final class DeckModel: ObservableObject {
     }
     func goBack() {
         if recording != nil { recording = nil; message = "" }
-        else if page == .advanced { page = .settings; message = "" }
+        else if page.isSettings { page = settingsReturn; message = ""; focus() }
         else if page == .timeline || page == .inspector { page = .deck; message = ""; focus() }
-        else if page == .commands { page = commandsReturn; message = ""; focus() }
-        else if page == .rules { page = rulesReturn; focus() }
         else if page == .nameSet { page = renaming ? .library : .deck; message = ""; focus() }
         else if page == .library {
             if deleting { deleting = false; return }
@@ -427,7 +423,6 @@ final class DeckModel: ObservableObject {
             page = .deck
             focus()
         }
-        else if page == .settings { page = settingsReturn; focus() }
         else if page == .guide { page = demo || access ? .deck : .welcome; focus() }
         else if !query.isEmpty { search("") }
         else if filling != nil { filling = nil; destination = nil; if !demo { cancel() } }
@@ -510,7 +505,7 @@ final class DeckModel: ObservableObject {
             selected = actions.first?.window.id
             if scope == .recovery || !filtered.contains(where: { $0.id == selected }) { scope = .all; query = "" }
             destination = nil
-            feedback(reverting ? "배치를 되돌렸어요" : focusOnly ? "예시 창을 앞으로 가져왔어요" : "예시 창 \(actions.count)개를 배치했어요")
+            feedback(reverting ? "배치 되돌리기 완료" : focusOnly ? "창 전환 완료" : "창 \(actions.count)개 배치 완료")
             if let suggestion { suggest(suggestion) }
             return
         }
@@ -533,7 +528,7 @@ final class DeckModel: ObservableObject {
                     if self.undoStack.count > 12 { self.undoStack.removeFirst() }
                 }
                 if let error = result.errors.first { self.toast(error) }
-                else if result.adjusted > 0 { self.toast("앱의 크기 제한에 맞춰 배치했어요") }
+                else if result.adjusted > 0 { self.toast("앱의 크기 제한에 맞춰 배치됨") }
                 else if automatic != nil && !result.previous.isEmpty { self.toast("창 \(result.previous.count)개 자동 배치 · 패널에서 ⌘Z로 되돌리기") }
                 if result.errors.isEmpty && result.adjusted == 0 {
                     if !focusOnly { self.session.pair = pair }
@@ -547,7 +542,7 @@ final class DeckModel: ObservableObject {
         }
     }
     func changeSpace(_ direction: Int) {
-        if demo { feedback("체험 모드에서는 실제 데스크탑을 전환하지 않아요"); return }
+        if demo { feedback("예시 모드에서는 데스크탑 전환 불가"); return }
         cancel()
         DispatchQueue.main.asyncAfter(deadline: .now()+0.12) { WindowBridge.space(direction) }
     }
@@ -588,7 +583,7 @@ extension DeckModel {
         hold = false
         if command == .undo {
             if !demo { screens = Display.connected }
-            if undoStack.isEmpty { commandNotice("되돌릴 배치가 없어요") } else { undo() }
+            if undoStack.isEmpty { commandNotice("되돌릴 배치 없음") } else { undo() }
             return
         }
         if demo || panelVisible() {
@@ -636,7 +631,7 @@ extension DeckModel {
     private func applyCommand(_ command:DeckCommand, focused:WindowItem?, windows:[WindowItem]) {
         switch command {
         case .workset(let id):
-            guard let item = library.first(where:{ $0.id == id }) else { commandNotice("저장한 조합을 확인하세요"); return }
+            guard let item = library.first(where:{ $0.id == id }) else { commandNotice("저장한 배치를 확인하세요"); return }
             applySet(item,windows:windows)
             return
         case .favorite(let number):
@@ -651,9 +646,9 @@ extension DeckModel {
             return
         default: break
         }
-        guard let row = focused else { commandNotice("현재 창을 확인할 수 없어요"); return }
+        guard let row = focused else { commandNotice("현재 창을 확인할 수 없습니다"); return }
         guard !row.full else { commandNotice("전체 화면을 먼저 종료하세요"); return }
-        guard demo || panelVisible() || row.canAutoPlace else { commandNotice("선택할 수 있는 일반 창이 없어요"); return }
+        guard demo || panelVisible() || row.canAutoPlace else { commandNotice("선택할 수 있는 일반 창 없음"); return }
         let previous = windows.first {
             $0.id != row.id && $0.canAutoPlace && !$0.lost(screens) && (demo || $0.rank < 100000) && !excludedFromSwitch($0)
         }
@@ -664,23 +659,23 @@ extension DeckModel {
         switch command {
         case .neighbor(let direction):
             let candidates = windows.filter { !$0.lost(screens) && !excludedFromSwitch($0) && (demo || $0.rank < 100000) }
-            guard let next = direction.nearest(to:row,in:candidates) else { commandNotice("해당 방향에 창이 없어요"); return }
+            guard let next = direction.nearest(to:row,in:candidates) else { commandNotice("이 방향에 창 없음"); return }
             run([Placement(window:next,target:next.bounds)],focusOnly:true)
         case .zoom: zoom(row,on:display)
         case .tile(let tile):
             placeSingle(Placement(window:row,target:tile.frame(in:display.work,current:bounds,gap:gap)),tile:tile,on:display)
         case .here:
-            guard let pointer else { commandNotice("포인터가 있는 화면을 찾을 수 없어요"); return }
+            guard let pointer else { commandNotice("포인터가 있는 화면을 찾을 수 없습니다"); return }
             run([Placement(window:row,target:Tile.center.frame(in:pointer.work,current:bounds))])
         case .nextDisplay,.previousDisplay:
             guard screens.count > 1, let index = screens.firstIndex(of:display) else {
-                commandNotice("다른 모니터가 연결되어 있지 않아요"); return
+                commandNotice("연결된 다른 모니터 없음"); return
             }
             let offset = command == .nextDisplay ? 1 : screens.count - 1
             let target = screens[(index + offset) % screens.count]
             run([Placement(window:row,target:target.transfer(bounds,from:source))])
         case .previousWindow,.swap,.pair,.stack:
-            guard let previous else { commandNotice("함께 사용할 직전 창이 없어요"); return }
+            guard let previous else { commandNotice("이전 창 없음"); return }
             if command == .previousWindow {
                 run([Placement(window:previous,target:previous.bounds)],focusOnly:true)
             } else if command == .swap {

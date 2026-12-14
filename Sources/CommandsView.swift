@@ -11,30 +11,7 @@ struct CommandsView: View {
 
     var body: some View {
         VStack(spacing:0) {
-            HStack(spacing:10) {
-                GlyphButton(name:"chevron.left",title:"돌아가기",action:model.goBack)
-                Text("단축키와 제스처").font(.system(size:20,weight:.bold))
-                if model.demo { Text("체험").foregroundStyle(Color.accent) }
-                Spacer()
-                if tab != .mac {
-                    let title = isScroll ? "스크롤 방향 분리" : "추가 단축키와 제스처"
-                    Text(title).foregroundStyle(Color.muted)
-                    Toggle(title,isOn:Binding(get:{ isScroll ? model.scroll.enabled : map.enabled },set:{ on in
-                        resetting = nil
-                        if isScroll { model.changeInputs { $0.scroll.enabled = on } }
-                        else { model.changeCommands { $0.enabled = on } }
-                    })).toggleStyle(.switch).labelsHidden().controlSize(.small)
-                }
-            }.padding(.horizontal,22).frame(height:62)
-            Color.line.frame(height:1)
             HStack(spacing:12) {
-                Picker("입력 방식",selection:$model.inputTab) {
-                    ForEach(InputTab.allCases,id:\.self) { item in Text(item.rawValue).tag(item) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width:396)
-                    .onChange(of:model.inputTab) { _,_ in
-                        model.recording = nil; model.message = ""; resetting = nil; query = ""; model.lastScroll = nil
-                    }
-                Spacer()
                 if tab == .shortcuts {
                     HStack {
                         Image(systemName:"magnifyingglass").foregroundStyle(Color.muted)
@@ -42,14 +19,22 @@ struct CommandsView: View {
                         if !query.isEmpty {
                             GlyphButton(name:"xmark.circle",title:"검색 지우기",size:20,action:{ query = "" })
                         }
-                    }.padding(.horizontal,10).frame(width:245,height:31)
-                        .background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:7))
+                    }.padding(.horizontal,10).frame(width:285,height:31)
+                        .background(Color.surface,in:RoundedRectangle(cornerRadius:7))
                 } else {
-                    Text(tab == .gestures ? "왼쪽에서 드래그로 연습하고 오른쪽에서 기능을 고르세요." :
-                            isScroll ? "Mac의 스크롤 방향을 기준으로 기기별로 설정하세요." : "시스템 단축키와 트랙패드 동작 안내")
-                        .font(.system(size:12.5)).foregroundStyle(Color.muted)
+                    Text(tab == .gestures ? "방향별 동작" : isScroll ? "기기별 스크롤 방향" : "macOS 기본 단축키와 제스처")
+                        .font(.system(size:15,weight:.semibold))
                 }
-            }.padding(.horizontal,26).frame(height:53)
+                Spacer()
+                if tab != .mac {
+                    let title = isScroll ? "기기별 설정 사용" : "추가 단축키와 제스처"
+                    Toggle(title,isOn:Binding(get:{ isScroll ? model.scroll.enabled : map.enabled },set:{ on in
+                        resetting = nil
+                        if isScroll { model.changeInputs { $0.scroll.enabled = on } }
+                        else { model.changeCommands { $0.enabled = on } }
+                    })).toggleStyle(.switch).controlSize(.small)
+                }
+            }.padding(.horizontal,26).frame(height:58)
             switch tab {
             case .shortcuts: keyboard
             case .gestures: gestures
@@ -81,20 +66,22 @@ struct CommandsView: View {
                 if !model.access && !model.demo && tab == .shortcuts {
                     small("권한 설정") { model.request() }
                 }
-                if model.previousInput != nil {
+                if tab != .mac, model.previousInput != nil {
                     small("변경 취소") { model.undoInputChange() }
                 }
-                Menu {
-                    if tab != .mac { Button(InputReset.tab.rawValue) { confirm(.tab) } }
-                    Button(InputReset.all.rawValue) { confirm(.all) }
-                    Divider()
-                    Button(InputReset.system.rawValue) { confirm(.system) }
-                } label: { Text("기본값 복원") }.fixedSize()
+                if tab != .mac {
+                    Menu {
+                        Button(InputReset.tab.rawValue) { confirm(.tab) }
+                        Button(InputReset.all.rawValue) { confirm(.all) }
+                        Divider()
+                        Button(InputReset.system.rawValue) { confirm(.system) }
+                    } label: { Text("기본값 복원") }.fixedSize()
+                }
                 PadButton("완료",primary:true,action:{ model.recording = nil; model.goBack() }) {
                     Text("완료").fontWeight(.semibold).frame(width:68,height:31)
                 }
             }
-        }.padding(.horizontal,24).frame(height:60)
+        }.padding(.horizontal,24).frame(height:58).background(Color.chrome)
     }
     private func confirm(_ scope:InputReset) {
         model.recording = nil
@@ -106,15 +93,15 @@ struct CommandsView: View {
 
     private var status: String {
         if !model.message.isEmpty { return model.message }
-        if model.recording != nil { return "보조 키(⌃ ⌥ ⇧ ⌘) 두 개 이상과 다른 키를 누르세요. Esc로 취소합니다." }
-        if model.demo { return "체험에서는 예시 창에만 적용합니다. 변경한 연결은 저장되지 않습니다." }
-        if isScroll { return "끄거나 앱을 종료하면 두 기기 모두 Mac의 원래 스크롤 방향으로 돌아갑니다." }
-        if tab == .mac { return "macOS의 시스템 설정은 변경하지 않습니다." }
-        if model.paused { return "일시 중지 상태입니다. 메뉴 막대에서 다시 켜세요." }
-        if !model.failedKeys.isEmpty { return "단축키 충돌  " + model.failedKeys.joined(separator:"  ") }
-        if !model.access { return "창 전환, 단축키 보기와 방향 제스처에는 손쉬운 사용 권한이 필요해요." }
-        if !map.enabled { return "추가 단축키와 제스처는 꺼져 있습니다. 기본 단축키는 별도로 적용됩니다." }
-        return "앱을 종료하면 연결이 해제됩니다. 다음 실행 때 자동으로 등록합니다."
+        if model.recording != nil { return "⌃ ⌥ ⇧ ⌘ 중 두 개 이상과 다른 키 입력 · Esc 취소" }
+        if model.demo { return "예시 모드 · 변경 사항은 저장되지 않습니다" }
+        if tab == .mac { return "트랙패드 동작은 시스템 설정에 따라 다릅니다." }
+        if model.paused { return "단축키와 스크롤 일시 중지됨" }
+        if isScroll { return "끄면 macOS 스크롤 설정으로 돌아갑니다." }
+        if !model.failedKeys.isEmpty { return "등록 실패  " + model.failedKeys.joined(separator:"  ") }
+        if !model.access { return "손쉬운 사용 권한 필요" }
+        if !map.enabled { return "추가 단축키와 제스처 꺼짐" }
+        return ""
     }
 
     private var keyboard: some View {
@@ -136,14 +123,14 @@ struct CommandsView: View {
                     grid("즐겨찾기",DeckCommand.favorites.filter { map.keys[$0] == nil })
                     grid("창 배치",DeckCommand.tiling.filter { map.keys[$0] == nil })
                     grid("패널과 설정",DeckCommand.general.filter { map.keys[$0] == nil })
-                    grid("저장한 조합 즉시 배치",model.library.map { DeckCommand.workset($0.id) }.filter { map.keys[$0] == nil })
+                    grid("저장한 배치 실행",model.library.map { DeckCommand.workset($0.id) }.filter { map.keys[$0] == nil })
                 }
             }.padding(.horizontal,26).padding(.bottom,18)
         }
     }
     private var basicMatches:[String] {
         let inputs = model.inputs
-        return [("창 검색",inputs.search.rawValue),("창 전환",inputs.cycle.rawValue),("다시 찾기",inputs.rescue ? "⌃⌥R" : "사용 안 함")]
+        return [("창 검색",inputs.search.rawValue),("창 전환",inputs.cycle.rawValue),("숨은 창",inputs.rescue ? "⌃⌥R" : "사용 안 함")]
             .filter { model.bindingMatches(query,title:$0.0,key:$0.1) }.map { $0.0 }
     }
     private func input<T>(_ field:WritableKeyPath<InputSettings,T>) -> Binding<T> {
@@ -155,17 +142,17 @@ struct CommandsView: View {
     private var shortcutGuide: some View {
         HStack(spacing:12) {
             Toggle("⌘ 길게 눌러 단축키 보기",isOn:input(\.guideEnabled)).toggleStyle(.switch).controlSize(.small)
-            Text("현재 앱과 Mac 기본 단축키를 검색하고 클릭해 실행하세요.")
+            Text("앱 메뉴와 macOS 단축키 검색 및 실행")
                 .font(.system(size:12)).foregroundStyle(Color.muted)
             Spacer(minLength:0)
             if model.inputs.guideEnabled && !model.access && !model.demo {
                 Text("손쉬운 사용 필요").font(.system(size:12)).foregroundStyle(Color.warm)
             }
-        }.padding(.horizontal,14).frame(height:42).background(Color.white.opacity(0.045),in:RoundedRectangle(cornerRadius:6))
+        }.padding(.horizontal,14).frame(height:42).background(Color.surface,in:RoundedRectangle(cornerRadius:6))
     }
     private var basics: some View {
         VStack(alignment:.leading,spacing:7) {
-            Text("기본 단축키  ·  ⌘Tab을 선택하면 Mac 앱 전환을 닥스덱 창 전환으로 대체합니다.")
+            Text("기본 단축키")
                 .font(.system(size:12.5,weight:.medium)).foregroundStyle(Color.accent)
             HStack(spacing:22) {
                 if basicMatches.contains("창 검색") {
@@ -178,8 +165,8 @@ struct CommandsView: View {
                         ForEach(CycleKey.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                     }.frame(width:210)
                 }
-                if basicMatches.contains("다시 찾기") {
-                    Toggle("다시 찾기  ⌃⌥R",isOn:input(\.rescue)).toggleStyle(.switch).controlSize(.small)
+                if basicMatches.contains("숨은 창") {
+                    Toggle("숨은 창  ⌃⌥R",isOn:input(\.rescue)).toggleStyle(.switch).controlSize(.small)
                 }
                 Spacer()
                 if model.inputs.search != .space || model.inputs.cycle != .option || !model.inputs.rescue {
@@ -187,7 +174,7 @@ struct CommandsView: View {
                         model.changeInputs { $0.search = .space; $0.cycle = .option; $0.rescue = true }
                     })
                 }
-            }.padding(.horizontal,14).frame(height:42).background(Color.white.opacity(0.045),in:RoundedRectangle(cornerRadius:6))
+            }.padding(.horizontal,14).frame(height:42).background(Color.surface,in:RoundedRectangle(cornerRadius:6))
         }
     }
     @ViewBuilder
@@ -251,13 +238,13 @@ struct CommandsView: View {
                         .onEnded { value in
                             highlight = nil
                             guard let direction = PointerDirection.from(drag:value.translation) else {
-                                model.feedback("연습 · 시작 지점에서 놓으면 취소됩니다.")
+                                model.feedback("연습 취소")
                                 return
                             }
                             let title = map.directions[direction]?.title(model.library) ?? "미지정"
-                            model.feedback("연습  \(direction.arrow)  \(title) · 실제 창은 그대로예요.")
+                            model.feedback("연습  \(direction.arrow)  \(title)")
                         })
-                Text("시작 키를 누른 채 마우스나 트랙패드로 포인터를 움직이고, 키를 놓아 실행하세요. 시작 지점으로 돌아오면 취소됩니다.")
+                Text("시작 키를 누른 채 이동한 뒤 놓으면 실행됩니다. 중앙으로 돌아오면 취소됩니다.")
                     .font(.system(size:12.5)).foregroundStyle(Color.muted).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
             }.frame(width:405)
             VStack(spacing:0) {
@@ -274,7 +261,7 @@ struct CommandsView: View {
                             group("창 이동과 전환",DeckCommand.movement,direction)
                             group("패널과 설정",DeckCommand.general,direction)
                             if !model.library.isEmpty {
-                                group("저장한 조합 즉시 배치",model.library.map { .workset($0.id) },direction)
+                                group("저장한 배치 실행",model.library.map { .workset($0.id) },direction)
                             }
                         } label: {
                             Text(command?.title(model.library) ?? "미지정").lineLimit(1)

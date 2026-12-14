@@ -3,6 +3,17 @@ import Carbon.HIToolbox
 
 enum SwitchStyle:String, Codable, CaseIterable {
     case overview = "한눈에", aero = "에어로", strip = "필름", single = "한 창", icons = "아이콘", list = "목록", classic = "배치 패널"
+    // Keep the Codable names stable for saved preferences and settings files.
+    var label:String {
+        switch self {
+        case .overview: return "격자"
+        case .aero: return "겹쳐 보기"
+        case .strip: return "가로 배열"
+        case .single: return "한 창씩"
+        case .classic: return "목록과 배치"
+        default: return rawValue
+        }
+    }
     var symbol:String {
         switch self {
         case .overview: return "square.grid.2x2"
@@ -96,9 +107,7 @@ extension DeckModel {
         toggleFocus([row],windows:rows)
     }
     func openSwitcherSettings() {
-        hold = false
-        if page == .deck { openSettings() }
-        settingsTab = .switcher
+        selectSettings(.switcher)
     }
     func enableCapture() {
         guard !testing, !demo else { return }

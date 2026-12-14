@@ -16,8 +16,18 @@ struct ShortcutItem: Equatable {
 }
 
 struct ShortcutGroup: Equatable {
-    let title: String
-    let items: [ShortcutItem]
+    let path:[String]
+    let items:[ShortcutItem]
+    var title:String { path.joined(separator:" › ") }
+    var menu:String { path.first ?? "" }
+
+    init(path:[String],items:[ShortcutItem]) {
+        self.path = path
+        self.items = items
+    }
+    init(title:String,items:[ShortcutItem]) {
+        self.init(path:[title],items:items)
+    }
 }
 
 // Only a fresh press of Command can start a hold. Releasing Shift after ⇧⌘,
@@ -152,7 +162,7 @@ final class ShortcutGuide {
         case .none: return
         case .mac(let key):
             let events = key.events()
-            guard !events.isEmpty else { model.toast("단축키를 보낼 수 없어요"); return }
+            guard !events.isEmpty else { model.toast("단축키 전송 실패"); return }
             for event in events { event.post(tap:.cghidEventTap) }
         case .menu:
             let task = BlockOperation()
@@ -164,7 +174,7 @@ final class ShortcutGuide {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.operation === task else { return }
                     self.operation = nil
-                    if !success { self.model.toast("메뉴 명령의 실행 여부를 확인하지 못했어요") }
+                    if !success { self.model.toast("메뉴 실행 여부를 확인할 수 없습니다") }
                 }
             }
             operation = task

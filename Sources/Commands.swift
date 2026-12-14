@@ -20,14 +20,14 @@ enum DeckCommand: Hashable, Codable {
         case .neighbor(let side): return side.rawValue + " 창으로 전환"
         case .zoom: return "확대 / 원래 크기"
         case .gather: return "이 화면에 모두 모으기"
-        case .concentrate: return "집중 모드 전환"
+        case .concentrate: return "다른 창 최소화 / 복원"
         case .favorite(let n): return "즐겨찾기 " + String(n)
-        case .timeline: return "배치 이력"
+        case .timeline: return "배치 기록"
         case .gesture: return "방향 제스처"
         case .panel: return "창 검색"
-        case .recovery: return "다시 찾기"
-        case .library: return "저장한 조합"
-        case .rules: return "창 규칙"
+        case .recovery: return "숨은 창 찾기"
+        case .library: return "저장한 배치"
+        case .rules: return "앱별 규칙"
         case .settings: return "설정"
         case .tile(let tile): return tile.rawValue
         case .nextDisplay: return "다음 모니터"
@@ -38,7 +38,7 @@ enum DeckCommand: Hashable, Codable {
         case .swap: return "직전 창과 맞바꾸기"
         case .pair: return "직전 창과 좌우 배치"
         case .stack: return "직전 창과 상하 배치"
-        case .workset(let id): return library.first { $0.id == id }?.name ?? "삭제된 조합"
+        case .workset(let id): return library.first { $0.id == id }?.name ?? "삭제된 배치"
         }
     }
     var needsList: Bool {
@@ -132,7 +132,7 @@ extension Preferences {
             result[KeyChord(key,cmdKey | shiftKey)] = "이웃 창 전환"
         }
         if search != .off { result[KeyChord(search.code,search.flags)] = "창 검색" }
-        if rescue { result[KeyChord(kVK_ANSI_R)] = "다시 찾기" }
+        if rescue { result[KeyChord(kVK_ANSI_R)] = "숨은 창 찾기" }
         if cycle != .off {
             result[KeyChord(kVK_Tab,cycle.flags)] = "창 전환"
             result[KeyChord(kVK_Tab,cycle.flags | shiftKey)] = "역순 전환"
@@ -147,13 +147,7 @@ extension DeckModel {
         changeInputs { update(&$0.commands) }
     }
     func openCommands() {
-        hold = false
-        recording = nil
-        message = ""
-        commandsReturn = page
-        inputTab = .shortcuts
-        lastScroll = nil
-        page = .commands
+        selectSettings(.input(.shortcuts))
     }
     func record(_ key:KeyChord) {
         guard let command = recording else { return }
@@ -162,12 +156,12 @@ extension DeckModel {
         var bindings = prefs
         if demo { bindings.inputs = demoInputs }
         if let reserved = bindings.reservedKeys[key] {
-            feedback("‘\(reserved)’에서 이미 사용하는 키예요")
+            feedback("‘\(reserved)’에서 이미 사용 중인 단축키입니다")
             return
         }
         if let other = commands.keys.first(where:{ $0.value == key && $0.key != command }) {
             transferKey = KeyTransfer(source:other.key,target:command,key:key)
-            feedback("‘\(other.key.title(library))’에서 이미 사용하는 키예요")
+            feedback("‘\(other.key.title(library))’에서 이미 사용 중인 단축키입니다")
             return
         }
         bindKey(key,to:command)

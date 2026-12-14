@@ -15,11 +15,11 @@ struct SwitchSettings:View {
                 Text("전환 키").fontWeight(.semibold)
                 Picker("전환 키",selection:hotkey) {
                     ForEach([CycleKey.command,.option,.extra,.off],id:\.self) { item in
-                        Text(item == .off ? "macOS" : item.rawValue).tag(item)
+                        Text(item.rawValue).tag(item)
                     }
                 }.pickerStyle(.segmented).labelsHidden().frame(width:344)
                 Spacer()
-                Text(model.inputs.cycle == .command ? "⌘Tab으로 창 전환" : "⌘Tab은 macOS에서 처리")
+                Text(model.inputs.cycle == .command ? "⌘Tab으로 개별 창 전환" : "⌘Tab은 macOS 앱 전환")
                     .foregroundStyle(Color.muted).font(.system(size:12))
             }.frame(height:50)
             HStack(spacing:10) {
@@ -27,7 +27,7 @@ struct SwitchSettings:View {
                     Button { model.selectStyle(look) } label: {
                         VStack(spacing:9) {
                             StyleSample(look:look,selected:model.style == look).frame(height:71)
-                            Text(look.rawValue).font(.system(size:12.5,weight:look == model.style ? .semibold : .regular))
+                            Text(look.label).font(.system(size:12.5,weight:look == model.style ? .semibold : .regular))
                                 .foregroundStyle(model.style == look ? Color.accent : Color.muted)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(look == model.style ? .isSelected : [])
@@ -43,7 +43,7 @@ struct SwitchSettings:View {
                             ForEach(GroupMode.allCases,id:\.self) { mode in Text(mode.rawValue).tag(mode) }
                         }.pickerStyle(.segmented).labelsHidden().frame(width:231)
                     }.frame(height:47)
-                    setting("현재 모니터만",\.displayOnly)
+                    setting("포인터가 있는 화면의 창만 표시",\.displayOnly)
                     setting("선택한 창 테두리",\.outline)
                 }
                 Color.line.frame(width:1,height:142)
@@ -59,7 +59,7 @@ struct SwitchSettings:View {
                             Button("화면 기록 허용…",action:model.enableCapture)
                         }
                     }.frame(height:47)
-                    Text("전환할 때만 표시 · 저장 안 함").font(.system(size:12)).foregroundStyle(Color.muted)
+                    Text("창 전환 중에만 표시하며 저장하지 않습니다.").font(.system(size:12)).foregroundStyle(Color.muted)
                     HStack {
                         Button("데스크탑 및 Dock…",action:model.openDesktopSettings).disabled(model.demo)
                         Spacer()
@@ -75,7 +75,7 @@ struct SwitchSettings:View {
                 KeyHint(key:"I",name:"이 창만")
                 KeyHint(key:"Space",name:"검색")
                 Spacer()
-                if model.demo { Text("패널에서 ⌥Tab으로 체험").foregroundStyle(Color.accent) }
+                if model.demo { Text("창 목록에서 ⌥Tab으로 연습").foregroundStyle(Color.accent) }
             }.frame(height:36)
         }
     }

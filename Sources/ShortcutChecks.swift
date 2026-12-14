@@ -54,6 +54,19 @@ enum ShortcutChecks {
         let columns = ShortcutSheet.columns(mac,count:3)
         check(columns.count == 3 && columns.flatMap { $0 }.count == mac.count &&
               mac.allSatisfy { columns.joined().contains($0) },"keep menus intact across columns")
+        let nested = ShortcutGroup(path:["파일","내보내기"],items:mac[0].items)
+        let roots = [ShortcutGroup(title:"Finder",items:mac[0].items),
+                     ShortcutGroup(title:"파일",items:mac[1].items),nested,
+                     ShortcutGroup(title:"편집",items:mac[2].items)]
+        check(ShortcutSheet.menuNames(roots) == ["Finder","파일","편집"] &&
+              ShortcutSheet.inMenu("파일",roots) == [roots[1],nested] &&
+              ShortcutSheet.inMenu(nil,roots) == roots, "menu filter includes nested commands")
+        for width in 0...5 {
+            let ordered = ShortcutSheet.columns(roots,count:width)
+            check(ordered.flatMap { $0 } == roots && ordered.contains { $0.contains(roots[1]) && $0.contains(nested) },
+                  "column order and nested menu adjacency")
+        }
+        check(ShortcutSearch("내보내기").filter(roots) == [nested],"search preserves menu path and action")
         let area = CGRect(x:-1280,y:24,width:1280,height:768)
         let panel = ShortcutPanel(area:area,sheet:ShortcutSheet(name:"테스트",icon:nil,groups:nil),theme:.dark)
         check(!panel.canBecomeKey && !panel.canBecomeMain && panel.styleMask.contains(.nonactivatingPanel),

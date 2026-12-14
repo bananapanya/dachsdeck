@@ -112,7 +112,7 @@ extension DeckModel {
             if cmd && k == kVK_ANSI_B { goBack(); return true }
         }
         if cmd && k == kVK_ANSI_Comma {
-            if page == .commands || page == .rules || page == .settings || page == .advanced { goBack() } else { openSettings() }
+            if page.isSettings { goBack() } else { openSettings() }
             return true
         }
         guard page == .deck else { return false }
@@ -157,7 +157,7 @@ extension DeckModel {
             case kVK_ANSI_W: cancel()
             case kVK_ANSI_M:
                 guard screens.count > 1, let i = screens.firstIndex(where: { $0.id == targetDisplay?.id }) else {
-                    feedback("연결된 다른 디스플레이가 없어요"); return true
+                    feedback("연결된 다른 모니터 없음"); return true
                 }
                 destination = screens[(i+1) % screens.count].id
                 if multiple { placeGroup() } else { transfer() }

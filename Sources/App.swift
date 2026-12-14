@@ -116,7 +116,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.target = self
             button.action = #selector(menuPress(_:))
             button.sendAction(on:[.leftMouseUp,.rightMouseUp])
-            button.toolTip = "DachsDeck · \(model.prefs.searchHint) · 우클릭으로 설정"
+            button.toolTip = "DachsDeck · \(model.prefs.searchHint) · 우클릭으로 메뉴 열기"
         }
         model.panelVisible = { [weak self] in self?.panel.isVisible == true }
         model.close = { [weak self] in self?.hide() }
@@ -243,7 +243,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model.failedKeys.append(CycleKey.command.rawValue)
         }
         item?.button?.sendAction(on:menuGestures ? [.leftMouseDown,.rightMouseUp] : [.leftMouseUp,.rightMouseUp])
-        item?.button?.toolTip = model.failedKeys.isEmpty ? "DachsDeck · \(model.prefs.searchHint) · 우클릭으로 설정" : "DachsDeck · 단축키 충돌  " + model.failedKeys.joined(separator:" ")
+        item?.button?.toolTip = model.failedKeys.isEmpty ? "DachsDeck · \(model.prefs.searchHint) · 우클릭으로 메뉴 열기" : "DachsDeck · 단축키 충돌  " + model.failedKeys.joined(separator:" ")
     }
     private func recheck() {
         if model.page == .settings && !model.demo && panel.isVisible {
@@ -256,7 +256,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !prior && model.access {
             waitingForPermission = false
             if panel.isVisible { model.show() }
-            else { model.refresh(background:true); toast("DachsDeck 준비 완료   " + model.prefs.searchHint) }
+            else { model.refresh(background:true); toast("손쉬운 사용 허용됨   " + model.prefs.searchHint) }
         }
     }
     @objc private func dismissGuide(_ note: Notification) { shortcutGuide.cancel() }
@@ -272,7 +272,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if model.hold && !model.demo && screens != model.screens {
                 model.hold = false
                 model.screens = screens
-                model.feedback("화면 구성이 바뀌어 전환을 취소했어요")
+                model.feedback("화면 구성 변경으로 창 전환 취소")
                 panel.moveToPointerScreen()
             }
         }
@@ -308,40 +308,90 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func menuPress(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp || NSEvent.modifierFlags.contains(.control) {
             model.cancel()
-            let menu = NSMenu()
-            func line(_ name: String, _ action: Selector) -> NSMenuItem {
-                let entry = NSMenuItem(title:name,action:action,keyEquivalent:"")
-                entry.target = self
-                menu.addItem(entry)
-                return entry
-            }
-            _ = line("창 검색 및 배치     " + model.prefs.searchHint,#selector(openPanel))
-            if model.access {
-                _ = line("다시 찾기" + (model.prefs.rescue ? "     ⌃⌥R" : ""),#selector(recover))
-                if !model.savedSets.isEmpty { _ = line("저장한 조합…",#selector(worksets)) }
-            }
-            _ = line("창 전환 방식…",#selector(switchSettings))
-            _ = line("사용법",#selector(guide))
-            _ = line("예시 창으로 체험",#selector(explore))
-            menu.addItem(.separator())
-            _ = line(model.paused ? "단축키와 스크롤 다시 켜기" : "단축키와 스크롤 일시 중지",#selector(togglePause))
-            if !model.session.minimized.isEmpty && !model.demo { _ = line("집중 모드 종료",#selector(restoreFocus)) }
-            _ = line("단축키와 제스처…",#selector(commandSettings))
-            _ = line("마우스와 트랙패드 스크롤…",#selector(scrollSettings))
-            _ = line("설정…     ⌘,",#selector(settings))
             model.readLogin()
-            let loginItem = line(model.login == .approval ? "로그인 항목 승인 필요…" : "로그인할 때 자동 실행",#selector(toggleLogin))
-            loginItem.state = model.login == .approval ? .mixed : model.login == .on ? .on : .off
-            if !model.access { _ = line("손쉬운 사용 설정 열기…",#selector(permission)) }
-            if !model.failedKeys.isEmpty { _ = line("단축키 다시 등록",#selector(retryKeys)) }
-            menu.addItem(.separator())
-            _ = line("DachsDeck 종료",#selector(quit))
-            item.menu = menu
+            item.menu = statusMenu()
             sender.performClick(nil)
             item.menu = nil
         } else if menuGestures && NSApp.currentEvent?.type == .leftMouseDown && !panel.isVisible {
             beginGesture(menu:true)
         } else { hotkey(1) }
+    }
+    // The panel is nonactivating. Keep app commands in the status item so
+    // opening DachsDeck never replaces the front app's menu bar.
+    func statusMenu() -> NSMenu {
+        let menu = NSMenu(title:"DachsDeck")
+        menu.autoenablesItems = false
+        @discardableResult
+        func line(_ title:String,_ action:Selector,_ key:String = "",in parent:NSMenu? = nil) -> NSMenuItem {
+            let entry = NSMenuItem(title:title,action:action,keyEquivalent:key)
+            entry.target = self
+            (parent ?? menu).addItem(entry)
+            return entry
+        }
+        func submenu(_ title:String) -> NSMenu {
+            let group = NSMenu(title:title)
+            group.autoenablesItems = false
+            menu.addItem(withTitle:title,action:nil,keyEquivalent:"").submenu = group
+            return group
+        }
+        let search = model.prefs.search
+        let searchKey:[SearchKey:String] = [.space:" ",.shiftSpace:" ",.d:"d",.k:"k"]
+        let showKey = !model.paused && !model.failedKeys.contains(search.rawValue)
+        let open = line("창 검색",#selector(openPanel),showKey ? searchKey[search] ?? "" : "")
+        open.keyEquivalentModifierMask = search == .shiftSpace ? [.control,.shift] : [.control,.option]
+        let rescue = model.prefs.rescue && !model.paused && model.access && !model.failedKeys.contains("⌃⌥R")
+        let hidden = line("숨은 창 찾기",#selector(recover),rescue ? "r" : "")
+        hidden.keyEquivalentModifierMask = [.control,.option]
+        hidden.isEnabled = model.access
+        line("저장한 배치…",#selector(worksets)).isEnabled = model.access && !model.savedSets.isEmpty
+        line("배치 기록…",#selector(history)).isEnabled = model.access && !model.undoStack.isEmpty
+        if !model.session.minimized.isEmpty && !model.demo { line("다른 창 복원",#selector(restoreFocus)) }
+        menu.addItem(.separator())
+        line("설정…",#selector(settings),",")
+        let shortcuts = submenu("설정 바로가기")
+        for section in SettingsSection.sections.dropFirst() {
+            let entry = line(section.name + "…",#selector(openSection(_:)),in:shortcuts)
+            entry.representedObject = section
+        }
+        let files = submenu("파일")
+        line("설정 가져오기…",#selector(importFile),in:files)
+        line("설정 내보내기…",#selector(exportFile),in:files)
+        let login = line(model.login == .approval ? "로그인 항목 승인…" : "로그인 시 자동 실행",#selector(toggleLogin))
+        login.state = model.login == .approval ? .mixed : model.login == .on ? .on : .off
+        if !model.access { line("손쉬운 사용 설정…",#selector(permission)) }
+        if !model.failedKeys.isEmpty { line("단축키 다시 등록",#selector(retryKeys)) }
+        line(model.paused ? "단축키와 스크롤 다시 켜기" : "단축키와 스크롤 일시 중지",#selector(togglePause))
+        menu.addItem(.separator())
+        let help = submenu("도움말")
+        line("DachsDeck 사용법",#selector(guide),in:help)
+        line("예시 창으로 연습",#selector(explore),in:help)
+        line("DachsDeck 정보 및 업데이트…",#selector(about))
+        menu.addItem(.separator())
+        line("DachsDeck 종료",#selector(quit),"q")
+        return menu
+    }
+
+    @objc private func openSection(_ sender:NSMenuItem) {
+        guard let section = sender.representedObject as? SettingsSection else { return }
+        showSettings(section)
+    }
+    private func showSettings(_ section:SettingsSection) {
+        guard !model.busy else { return }
+        show()
+        model.selectSettings(section)
+    }
+    @objc private func about() { showSettings(.files) }
+    @objc private func importFile() { settingsFile(importing:true) }
+    @objc private func exportFile() { settingsFile(importing:false) }
+    private func settingsFile(importing:Bool) {
+        guard !model.busy else { return }
+        showSettings(.files)
+        model.transferSettings(importing:importing)
+    }
+    @objc private func history() {
+        guard !model.busy else { return }
+        show()
+        if model.access { model.page = .timeline }
     }
     private var menuGestures: Bool {
         !model.paused && model.access && model.prefs.commands?.enabled == true && model.prefs.commands?.menuDrag == true
@@ -354,24 +404,13 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func restoreFocus() {
         if !model.demo && !model.session.minimized.isEmpty { model.toggleFocus([],windows:[]) }
     }
-    @objc private func commandSettings() {
-        guard !model.busy else { return }
-        show()
-        model.openCommands()
-    }
-    @objc private func scrollSettings() {
-        guard !model.busy else { return }
-        commandSettings()
-        model.inputTab = .scroll
-    }
     @objc private func retryKeys() { install() }
     @objc private func toggleLogin() {
         if model.login == .approval { model.openLoginSettings(); return }
         model.updateLogin(!model.login.requested)
         if !model.loginError.isEmpty || model.login == .approval { settings() }
     }
-    @objc private func switchSettings() { show(); model.openSwitcherSettings() }
-    @objc private func settings() { show(); model.openSettings() }
+    @objc private func settings() { showSettings(.general) }
     @objc private func worksets() { show(); if model.access { model.openLibrary() } }
     @objc private func recover() {
         if !panel.isVisible || model.page != .deck || model.demo { show() }

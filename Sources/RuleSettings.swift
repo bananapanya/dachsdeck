@@ -30,7 +30,7 @@ extension DeckModel {
         hold = false
         if demo { demoExcluded.formSymmetricDifference([row.id]) }
         else { excludedWindows.formSymmetricDifference([row.id]) }
-        feedback(windowExcluded(row) ? "이번 실행 동안 이 창을 빠른 전환에서 제외합니다" : "빠른 전환에 다시 표시합니다")
+        feedback(windowExcluded(row) ? "창 전환에서 제외됨 · 앱 종료 시 해제" : "창 전환 목록에 추가됨")
     }
     var ruleOptions: [AppRule] {
         var choices = rules.apps
@@ -41,10 +41,8 @@ extension DeckModel {
         return choices.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     func openRules(for row:WindowItem? = nil) {
-        hold = false
-        rulesReturn = page
-        ruleID = (row ?? current).flatMap(ruleKey) ?? ruleOptions.first?.id
-        page = .rules
+        selectSettings(.rules)
+        if let row { ruleID = ruleKey(row) }
     }
     func applyRule(_ rule: AppRule) {
         guard let tile = rule.tile, let row = rows.first(where: { ruleKey($0) == rule.id && $0.canAutoPlace }),
@@ -64,20 +62,15 @@ struct RulesView: View {
 
     var body: some View {
         VStack(spacing:0) {
-            HStack(spacing:10) {
-                GlyphButton(name:"chevron.left",title:"돌아가기",action:model.goBack)
-                Text("창 규칙").font(.system(size:21,weight:.bold))
-                if model.demo { Text("체험").foregroundStyle(Color.accent) }
-                Spacer()
-                if model.loading { ProgressView().controlSize(.small) }
-                else if !model.demo { GlyphButton(name:"arrow.clockwise",title:"창 목록 새로고침",action:{ model.refresh() }) }
-                BannerIcon(size:35)
-            }.padding(.horizontal,24).frame(height:64)
-            Color.line.frame(height:1)
             HStack(spacing:0) {
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:3) {
-                        Text("열린 창과 저장된 앱").font(.system(size:12,weight:.medium)).foregroundStyle(Color.muted).padding(9)
+                        HStack {
+                            Text("앱 목록").font(.system(size:12,weight:.medium)).foregroundStyle(Color.muted)
+                            Spacer()
+                            if model.loading { ProgressView().controlSize(.small) }
+                            else if !model.demo { GlyphButton(name:"arrow.clockwise",title:"새로고침",action:{ model.refresh() }) }
+                        }.frame(height:30).padding(.horizontal,9)
                         ForEach(choices) { rule in
                             PadButton(rule.name,active:rule.id == selection?.id,action:{ model.ruleID = rule.id }) {
                                 HStack(spacing:9) {
@@ -91,7 +84,7 @@ struct RulesView: View {
                             }
                         }
                     }.padding(12)
-                }.frame(width:272).background(.black.opacity(0.1))
+                }.frame(width:272).background(Color.chrome)
                 Color.line.frame(width:1)
                 VStack(alignment:.leading,spacing:16) {
                     if let rule = selection { editor(rule) }
@@ -108,17 +101,10 @@ struct RulesView: View {
                             model.updateRules { $0.reconnect = on }
                         })).labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
-                    Text("DachsDeck이 실행 중일 때 열린 창의 위치와 크기를 기억합니다. 모니터를 다시 연결하면 같은 창을 원래 화면으로 돌려놓습니다.")
+                    Text("앱 실행 중에만 창 위치와 크기를 기억합니다.")
                         .font(.system(size:12.5)).foregroundStyle(Color.muted).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
                 }.padding(24).frame(maxWidth:.infinity,alignment:.leading)
             }
-            Color.line.frame(height:1)
-            HStack {
-                Text(model.demo ? "체험 중 변경한 규칙은 저장되지 않습니다." : "규칙은 이 Mac에 저장됩니다. 자동 배치는 패널에서 ⌘Z로 되돌릴 수 있어요.")
-                    .foregroundStyle(Color.muted).font(.system(size:12))
-                Spacer()
-                PadButton("완료",primary:true,action:model.goBack) { Text("완료").fontWeight(.semibold).frame(width:78,height:31) }
-            }.padding(.horizontal,24).frame(height:58)
         }
     }
 
@@ -139,12 +125,12 @@ struct RulesView: View {
                 }.disabled(!rule.configured)
             }
             HStack {
-                Text("빠른 전환 목록에서 제외")
+                Text("창 전환 목록에서 제외")
                 Spacer()
                 Toggle("빠른 전환에서 제외",isOn:Binding(get:{ rule.excluded },set:{ on in change { $0.excluded = on } }))
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
-            Text("검색 패널에서는 이 앱의 창을 계속 찾을 수 있어요.").font(.system(size:12)).foregroundStyle(Color.muted)
+            Text("창 검색에는 계속 표시됩니다.").font(.system(size:12)).foregroundStyle(Color.muted)
             Color.line.frame(height:1)
             HStack {
                 Text("앱 실행 시 첫 창 배치")

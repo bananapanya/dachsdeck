@@ -1,15 +1,22 @@
 import SwiftUI
 
+struct OrderOptions:View {
+    @ObservedObject var model:DeckModel
+    var body:some View {
+        ForEach(WindowOrder.allCases,id:\.self) { order in
+            Button { model.sortWindows(order) } label: {
+                if model.order == order { Label(order.rawValue,systemImage:"checkmark") }
+                else { Text(order.rawValue) }
+            }
+        }
+    }
+}
+
 struct WindowOrderMenu: View {
     @ObservedObject var model: DeckModel
     var body: some View {
         Menu {
-            ForEach(WindowOrder.allCases,id:\.self) { order in
-                Button { model.sortWindows(order) } label: {
-                    if model.order == order { Label(order.rawValue,systemImage:"checkmark") }
-                    else { Text(order.rawValue) }
-                }
-            }
+            OrderOptions(model:model)
         } label: {
             HStack(spacing:5) {
                 Image(systemName:"arrow.up.arrow.down")

@@ -176,7 +176,7 @@ final class DeckUpdater:ObservableObject {
                     self.available = version
                     self.status = "새 버전 \(version)이 있습니다."
                     if self.automatic { self.prepare(version) }
-                case .success(nil): self.status = "최신 버전을 사용하고 있어요."
+                case .success(nil): self.status = "최신 버전입니다."
                 case .failure(let error): self.status = error.localizedDescription
                 }
             }

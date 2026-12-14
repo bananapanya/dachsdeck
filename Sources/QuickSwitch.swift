@@ -81,16 +81,16 @@ extension DeckModel {
     }
     var switchError: String? {
         guard let state = quick else { return nil }
-        guard let row = current else { return loading ? nil : "선택할 창이 없어요" }
+        guard let row = current else { return loading ? nil : "선택할 창 없음" }
         guard state.hasLayout else { return nil }
-        guard switchScreen != nil else { return "선택한 모니터가 분리됐어요" }
+        guard switchScreen != nil else { return "선택한 모니터 연결 끊김" }
         if row.full { return "전체 화면을 먼저 종료하세요" }
         if state.paired || state.swapping {
-            guard let origin = originWindow else { return "함께 배치할 시작 창이 없어요" }
+            guard let origin = originWindow else { return "함께 배치할 창 없음" }
             if row.id == origin.id { return "Tab으로 다른 창을 고르세요" }
             if origin.full { return "시작 창의 전체 화면을 먼저 종료하세요" }
             if state.swapping {
-                if row.bounds == origin.bounds { return "두 창의 위치와 크기가 같아요" }
+                if row.bounds == origin.bounds { return "두 창의 위치와 크기가 같습니다" }
                 if row.screen(screens) == nil || origin.screen(screens) == nil { return "화면에 있는 두 창을 고르세요" }
             }
         }
@@ -117,7 +117,7 @@ extension DeckModel {
             if !repeated { quick?.arrow(k,paired:shift) }
         case kVK_ANSI_X: if !repeated { quick?.toggleSwap() }
         case kVK_ANSI_M:
-            guard screens.count > 1 else { feedback("연결된 다른 모니터가 없어요"); return true }
+            guard screens.count > 1 else { feedback("연결된 다른 모니터 없음"); return true }
             if !repeated { quick?.swapping = false }
             if !repeated, let i = screens.firstIndex(where: { $0.id == switchScreen?.id }) {
                 quick?.monitor = screens[(i + (shift ? screens.count-1 : 1)) % screens.count].id

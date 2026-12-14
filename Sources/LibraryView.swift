@@ -6,12 +6,12 @@ struct LibraryView: View {
         VStack(spacing:0) {
             HStack(spacing:11) {
                 GlyphButton(name:"chevron.left",title:"돌아가기",action:model.goBack)
-                Text("저장한 조합").font(.system(size:20,weight:.bold))
+                Text("저장한 배치").font(.system(size:20,weight:.bold))
                 Text("\(model.library.count) / \(Shelf.capacity)").font(.system(size:12,design:.rounded)).foregroundStyle(Color.muted)
                 Spacer()
-                if model.demo { Text("체험 모드").foregroundStyle(Color.accent) }
+                if model.demo { Text("예시 모드").foregroundStyle(Color.accent) }
                 if model.loading { ProgressView().controlSize(.small) }
-                else if !model.demo { GlyphButton(name:"arrow.clockwise",title:"다시 찾기  ⌘R",action:{ model.refresh() }) }
+                else if !model.demo { GlyphButton(name:"arrow.clockwise",title:"새로고침  ⌘R",action:{ model.refresh() }) }
                 BannerIcon(size:38)
             }.padding(.horizontal,23).frame(height:67)
             Color.line.frame(height:1)
@@ -46,9 +46,9 @@ struct LibraryView: View {
                 if !model.message.isEmpty {
                     Text(model.message).foregroundStyle(Color.accent).lineLimit(1)
                 } else if model.deleting {
-                    Text("다시 누르면 저장된 조합만 삭제됩니다. 창은 닫히지 않아요.").foregroundStyle(Color.warm)
+                    Text("배치만 삭제됩니다. 열린 창은 유지됩니다.").foregroundStyle(Color.warm)
                 } else {
-                    KeyHint(key:"↑ ↓",name:"조합 선택")
+                    KeyHint(key:"↑ ↓",name:"배치 선택")
                     KeyHint(key:"1–9",name:"번호로 선택")
                     KeyHint(key:"esc",name:"목록으로")
                 }
@@ -75,7 +75,7 @@ struct LibraryView: View {
                         Text("취소").frame(width:46,height:28)
                     }
                 }
-                PadButton("조합 삭제",solid:model.deleting,action:model.deleteSet) {
+                PadButton("배치 삭제",solid:model.deleting,action:model.deleteSet) {
                     Label(model.deleting ? "삭제 확정" : "삭제",systemImage:"trash").font(.system(size:12))
                         .foregroundStyle(model.deleting ? Color.warm : .muted).padding(.horizontal,7).frame(height:28)
                 }
@@ -119,7 +119,7 @@ struct LibraryView: View {
                     .overlay(alignment:.bottom) { Color.line.frame(height:1) }
             }
             Spacer(minLength:0)
-            Label(item.frames != nil ? "저장한 모니터에서 창마다 원래 위치와 크기를 복원합니다." : ready == match.count ? "연결된 창을 미리 본 다음 Return으로 배치하세요." : "창 \(ready)/\(match.count)개 연결됨 · 제목이 달라지면 직접 선택할 수 있습니다.",
+            Label(item.frames != nil ? "저장한 모니터에서 원래 위치와 크기로 복원" : ready == match.count ? "연결 완료 · 미리보기 후 ↩로 배치" : "창 \(ready)/\(match.count)개 연결됨 · 제목이 달라지면 직접 선택할 수 있습니다.",
                   systemImage:ready == match.count ? "checkmark.circle" : "exclamationmark.circle")
                 .font(.system(size:12)).foregroundStyle(ready == match.count ? Color.accent : Color.warm)
         }.padding(.horizontal,26).padding(.vertical,21).frame(maxWidth:.infinity).background(Color.primary.opacity(0.02))
@@ -132,7 +132,7 @@ struct NameSetView: View {
         VStack(alignment:.leading,spacing:17) {
             HStack {
                 Image(systemName:"bookmark.fill").foregroundStyle(Color.accent).font(.system(size:18))
-                Text(model.renaming ? "조합 이름 수정" : model.savingProfile ? "현재 작업 공간 저장" : "새 조합 저장").font(.system(size:21,weight:.bold))
+                Text(model.renaming ? "배치 이름 수정" : model.savingProfile ? "현재 작업 공간 저장" : "새 배치 저장").font(.system(size:21,weight:.bold))
                 Spacer()
                 GlyphButton(name:"xmark",title:"취소",action:model.goBack)
             }
@@ -146,7 +146,7 @@ struct NameSetView: View {
             SearchBar(model:model,naming:true).frame(height:25).padding(13)
                 .background(.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:10))
                 .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Color.accent.opacity(0.55)))
-            Text(model.message.isEmpty ? (model.demo ? "체험 모드에서 만든 조합은 Mac에 저장되지 않습니다." : "이 Mac에서만 기억합니다. 창 제목 원문은 저장하지 않습니다.") : model.message)
+            Text(model.message.isEmpty ? (model.demo ? "예시 모드 종료 시 삭제됩니다." : "이 Mac에 저장 · 창 제목 원문 제외") : model.message)
                 .foregroundStyle(model.message.isEmpty ? Color.muted : Color.warm)
             HStack {
                 Spacer()
