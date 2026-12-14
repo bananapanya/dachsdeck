@@ -146,6 +146,8 @@ extension DachsDeck {
         InputChecks.scroll(check)
         InputChecks.settings(check)
         MenuShortcuts.check(check)
+        MacShortcuts.check(check)
+        ShortcutSearch.check(check)
         ShortcutChecks.run(check)
         if CommandLine.arguments.contains("--verify-input-registration") { InputChecks.registration(check) }
         let keys = Hotkeys()

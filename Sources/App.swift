@@ -190,7 +190,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func installPanelMonitor() {
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp,.flagsChanged,.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
             guard let self else { return event }
-            if self.shortcutGuide.tracking && event.type != .keyUp { self.shortcutGuide.observe(event) }
+            if self.shortcutGuide.handleLocal(event) { return nil }
             guard event.type != .otherMouseDown, self.panel.isVisible, event.window === self.panel else { return event }
             if event.type == .keyUp {
                 if self.finishGesture(Int(event.keyCode)) { return nil }

@@ -11,7 +11,8 @@ final class CommandTab {
     var unavailable: () -> Void = {}
 
     func consume(_ type:CGEventType, event:CGEvent) -> Bool {
-        guard type == .keyDown || type == .keyUp, event.getIntegerValueField(.keyboardEventKeycode) == kVK_Tab else { return false }
+        guard type == .keyDown || type == .keyUp, event.getIntegerValueField(.keyboardEventKeycode) == kVK_Tab,
+              event.getIntegerValueField(.eventSourceUserData) != MacKey.guideEvent else { return false }
         if type == .keyUp { defer { claimed = false }; return claimed }
         let flags = event.flags
         let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0

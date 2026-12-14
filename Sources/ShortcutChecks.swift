@@ -60,11 +60,30 @@ enum ShortcutChecks {
               "guide preserves focus")
         check(area.contains(panel.frame),"guide fits the pointer display")
         panel.update([])
+        panel.search.mode = .typing
+        panel.search.query = "cmd+c"
         panel.update(mac)
+        check(panel.canBecomeKey && !panel.canBecomeMain && panel.search.query == "cmd+c" &&
+              ShortcutSearch(panel.search.query).filter(mac).flatMap(\.items).map(\.keys) == ["⌘C"],
+              "keep a live query while app menus finish loading")
+        let key = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.command,timestamp:0,
+                                   windowNumber:0,context:nil,characters:"",charactersIgnoringModifiers:"",
+                                   isARepeat:false,keyCode:UInt16(kVK_ANSI_F))!
+        check(!panel.search.capture(key) && panel.search.query == "cmd+c","ordinary search leaves editing shortcuts alone")
+        panel.search.mode = .recording
+        check(panel.search.capture(key) && panel.search.query == "⌘F" && panel.search.mode == .typing,
+              "explicit key search consumes a single chord")
+        let next = ShortcutSheet(name:"다음 앱",icon:nil,groups:nil)
+        check(next.search.query.isEmpty && !next.search.active,"a new guide starts without search history")
         if WindowBridge.permitted { localMenu(check) }
     }
 
-    // Exercise the AX attribute conversions on this process's own AppKit menu.
+    private final class MenuTarget: NSObject {
+        var presses = 0
+        @objc func run(_ sender:NSMenuItem) { presses += 1 }
+    }
+
+    // Only invoke a harmless item on this process's own AppKit menu.
     private static func localMenu(_ check:(Bool,String) -> Void) {
         let original = NSApp.mainMenu
         defer { NSApp.mainMenu = original }
@@ -73,17 +92,48 @@ enum ShortcutChecks {
         let find = NSMenu(title:"찾기")
         bar.addItem(withTitle:"테스트",action:nil,keyEquivalent:"").submenu = NSMenu(title:"테스트")
         bar.addItem(withTitle:"편집",action:nil,keyEquivalent:"").submenu = edit
-        edit.addItem(withTitle:"복사",action:nil,keyEquivalent:"c")
+        let target = MenuTarget()
+        let action = #selector(MenuTarget.run(_:))
+        edit.autoenablesItems = false
+        find.autoenablesItems = false
+        let copy = edit.addItem(withTitle:"복사",action:action,keyEquivalent:"c")
+        copy.target = target
+        let disabled = edit.addItem(withTitle:"사용 불가",action:action,keyEquivalent:"d")
+        disabled.target = target
+        disabled.isEnabled = false
         edit.addItem(withTitle:"단축키 없음",action:nil,keyEquivalent:"")
         edit.addItem(withTitle:"찾기",action:nil,keyEquivalent:"").submenu = find
-        find.addItem(withTitle:"이전",action:nil,keyEquivalent:"g").keyEquivalentModifierMask = [.command,.shift]
+        let previous = find.addItem(withTitle:"이전",action:action,keyEquivalent:"g")
+        previous.target = target
+        previous.keyEquivalentModifierMask = [.command,.shift]
         NSApp.mainMenu = bar
         let actual = MenuShortcuts.read(pid:getpid(),cancelled:{ false })
         // Bundled apps can also get Dictation and Character Viewer entries from macOS.
         let items = actual.first { $0.title == "편집" }?.items ?? []
-        check(items.contains(ShortcutItem(title:"복사",keys:"⌘C")) && !items.contains { $0.title == "단축키 없음" },
+        check(items.contains { $0.title == "복사" && $0.keys == "⌘C" && $0.canRun } &&
+              !items.contains { $0.title == "단축키 없음" },
               "read a real local menu without keyless commands")
-        check(actual.contains(ShortcutGroup(title:"편집 › 찾기",items:[.init(title:"이전",keys:"⇧⌘G")])),
-              "read a real local submenu and modifiers")
+        guard let item = actual.first(where:{ $0.title == "편집 › 찾기" })?.items.first(where:{ $0.title == "이전" }),
+              let off = items.first(where:{ $0.title == "사용 불가" }) else {
+            check(false,"find a nested and a disabled menu item")
+            return
+        }
+        let pid = getpid()
+        check(!off.canRun && !MenuShortcuts.press(off,pid:pid) { true },"ignore disabled menu commands")
+        check(!MenuShortcuts.press(item,pid:pid+1) { true } && !MenuShortcuts.press(item,pid:pid) { false },
+              "reject a different owner or a lost target")
+        check(item.keys == "⇧⌘G" && item.canRun && MenuShortcuts.press(item,pid:pid) { true },
+              "press an enabled nested command")
+        // AXPress can return before AppKit delivers the menu action.
+        let deadline = Date(timeIntervalSinceNow:0.6)
+        while target.presses == 0 && Date() < deadline {
+            RunLoop.main.run(until:Date(timeIntervalSinceNow:0.01))
+        }
+        check(target.presses == 1,"deliver the selected menu action once")
+        previous.isEnabled = false
+        check(!MenuShortcuts.press(item,pid:pid) { true },"revalidate enabled state after scanning")
+        previous.isEnabled = true
+        previous.title = "다른 명령"
+        check(!MenuShortcuts.press(item,pid:pid) { true },"never invoke a changed command")
     }
 }
