@@ -27,9 +27,12 @@ struct Workset: Identifiable, Codable {
     let screenName: String
     let layout: GroupLayout
     let gap: Int
+    var percent:Int?
+    var frames:[ProfileFrame]?
+    var launch:Bool?
     // Live handles are valid only for this launch. Never store AX handles, window titles or PIDs.
     var live = [Int: UUID]()
-    enum CodingKeys: String, CodingKey { case id, name, slots, screenID, screenName, layout, gap }
+    enum CodingKeys: String, CodingKey { case id, name, slots, screenID, screenName, layout, gap, percent, frames, launch }
 
     init(name:String, rows:[WindowItem], screen:Display, layout:GroupLayout, gap:Int) {
         let key = UUID()
@@ -42,7 +45,13 @@ struct Workset: Identifiable, Codable {
         self.gap = gap
         for (i,row) in rows.enumerated() { live[i] = row.id }
     }
-    var valid: Bool { !name.isEmpty && slots.count == layout.tiles.count && [0,4,8,12,16].contains(gap) }
+    var valid: Bool {
+        guard !name.isEmpty, name.count <= 28, slots.count == layout.tiles.count, [0,4,8,12,16].contains(gap),
+              slots.allSatisfy({ !$0.app.isEmpty && $0.titleDigest.count == 32 }),
+              (10...90).contains(percent ?? 50) else { return false }
+        if let frames { return frames.count == slots.count && frames.allSatisfy(\.valid) }
+        return launch != true
+    }
     func target(_ screens:[Display]) -> Display? {
         if let exact = screens.first(where:{ $0.id == screenID && $0.name == screenName }) { return exact }
         let sameName = screens.filter { $0.name == screenName }
@@ -110,7 +119,9 @@ extension DeckModel {
         message = ""
         page = .library
     }
-    func beginSave(rename:Bool = false) {
+    func beginSave(rename:Bool = false, profile:Bool = false) {
+        savingProfile = profile
+        launchProfile = false
         hold = false
         if rename {
             guard let selected = chosenSet else { return }
@@ -141,7 +152,13 @@ extension DeckModel {
                 feedback("선택한 창이 바뀌었습니다. 다시 확인하세요")
                 return
             }
-            let item = Workset(name:name,rows:group,screen:screen,layout:groupLayout,gap:Int(gap))
+            var item = Workset(name:name,rows:group,screen:screen,layout:groupLayout,gap:Int(gap))
+            if savingProfile {
+                let frames = group.compactMap { ProfileFrame($0,screens:screens) }
+                guard frames.count == group.count else { feedback("전체 화면과 화면 밖 창을 먼저 복원하세요"); return }
+                item.frames = frames
+                item.launch = launchProfile
+            } else if groupLayout == .pair || groupLayout == .split { item.percent = ratio }
             library.insert(item,at:0)
             setID = item.id
             page = .deck
@@ -153,7 +170,11 @@ extension DeckModel {
         guard let index = setIndex else { return }
         guard deleting else { deleting = true; return }
         deleting = false
+        let removed = DeckCommand.workset(library[index].id)
         library.remove(at:index)
+        if commands.keys[removed] != nil || commands.directions.values.contains(removed) {
+            changeCommands { $0.remove(removed) }
+        }
         if library.isEmpty { page = .deck; focus() }
         else { openLibrary(min(index,library.count-1)) }
         feedback("조합을 삭제했어요")
@@ -168,6 +189,7 @@ extension DeckModel {
     }
     func recall() {
         guard let item = chosenSet else { return }
+        if item.frames != nil { applySet(item,windows:rows); return }
         let resolved = item.resolve(rows).compactMap { $0 }
         guard resolved.count == item.slots.count else { feedback("연결할 창을 골라 주세요"); return }
         guard !resolved.contains(where: { $0.full }) else { feedback("전체 화면을 먼저 종료하세요"); return }
@@ -177,6 +199,7 @@ extension DeckModel {
         samePID = nil
         marked = resolved.map { $0.id }
         groupLayout = item.layout
+        ratio = item.percent
         gap = CGFloat(item.gap)
         selected = marked.first
         let target = item.target(screens)

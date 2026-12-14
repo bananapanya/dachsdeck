@@ -5,14 +5,54 @@ enum Scope: String, CaseIterable {
     case all = "전체", recovery = "다시 찾기", same = "같은 앱"
 }
 
-enum Page { case welcome, deck, guide, settings, library, nameSet }
+enum Page { case welcome, deck, guide, settings, library, nameSet, rules, commands, inspector, timeline, advanced }
 final class DeckModel: ObservableObject {
     let testing = CommandLine.arguments.contains("--check") || CommandLine.arguments.contains("--render-demo")
     @Published var prefs: Preferences
+    @Published var settingsTab = SettingsTab.switcher
+    @Published var captureAllowed = false
+    @Published var expandedApps = Set<pid_t>()
+    var syncPanel:() -> Void = {}
+    var clearShots:(() -> Void)?
+    @Published var demoOptions = DeckOptions()
+    @Published var session = WindowSession()
+    private var savedSession = WindowSession()
+    var liveFocus:[WindowItem] { savedSession.minimized }
+    @Published var aliasText = ""
+    @Published var aliasID:UUID?
+    @Published var widthText = ""
+    @Published var heightText = ""
+    @Published var filling:FillRequest?
+    @Published var ratio:Int?
+    @Published var savingProfile = false
+    @Published var launchProfile = false
+    @Published var paused = false
+    var presentPanel:() -> Void = {}
+    var launching = Set<String>()
+    var appearanceChanged:() -> Void = {}
+    let updater = DeckUpdater()
+    var fileDialog = false
     @Published var login = LoginState.off
     @Published var loginBusy = false
     @Published var loginError = ""
     var settingsReturn: Page = .deck
+    var rulesReturn: Page = .deck
+    var commandsReturn: Page = .settings
+    @Published var recording: DeckCommand? { didSet { transferKey = nil } }
+    @Published var transferKey: KeyTransfer?
+    @Published var demoInputs = InputSettings(commands:CommandMap(enabled:true))
+    @Published var demoBackup: InputSettings?
+    @Published var inputTab = InputTab.shortcuts
+    @Published var scrollActive = false
+    @Published var lastScroll: ScrollDevice?
+    var syncScroll: () -> Void = {}
+    @Published var ruleID: String?
+    @Published var demoRules = WindowRules()
+    @Published var excludedWindows = Set<UUID>()
+    @Published var demoExcluded = Set<UUID>()
+    var automation = WindowAutomation()
+    var panelVisible: () -> Bool = { false }
+    private var scanningBackground = false
     init() {
         let values = testing ? Preferences() : Preferences.read(.standard)
         prefs = values
@@ -42,7 +82,20 @@ final class DeckModel: ObservableObject {
     @Published var renaming = false
     @Published var deleting = false
     @Published var groupLayout = GroupLayout.pair
-    @Published var hold = false
+    @Published var demoOrder = WindowOrder.recent
+    @Published var quick: QuickSwitch? {
+        didSet {
+            if quick == nil { clearShots?(); clearShots = nil }
+            if (oldValue == nil) != (quick == nil) { syncPanel() }
+        }
+    }
+    var hold: Bool {
+        get { quick != nil }
+        set {
+            if newValue && quick == nil { quick = QuickSwitch() }
+            if !newValue && quick != nil { quick = nil; pendingDelta = 0 }
+        }
+    }
     @Published var failedKeys = [String]()
     @Published var gap: CGFloat = 0
     var close: () -> Void = {}
@@ -50,29 +103,50 @@ final class DeckModel: ObservableObject {
     var request: () -> Void = {}
     var syncHotkeys: () -> Void = {}
     var toast: (String) -> Void = { _ in }
-    private var cache = [WindowItem]()
+    var cache = [WindowItem]()
     private var history = [pid_t]()
     private var sessionUndo = [[Placement]]()
-    private let worker = DispatchQueue(label: "DachsDeck.window", qos: .userInitiated)
+    let worker = DispatchQueue(label: "DachsDeck.window", qos: .userInitiated)
     private var requestID = 0
     private var feedbackID = 0
     private var pendingDelta = 0
-    private var commitAfterScan = false
     private var frontPID: pid_t?
     var current: WindowItem? { rows.first { $0.id == selected } }
     var group: [WindowItem] { marked.compactMap { id in rows.first { $0.id == id } } }
     var multiple: Bool { group.count >= 2 }
-    var subjects: [WindowItem] { multiple ? group : [current].compactMap { $0 } }
+    var frontWindow: WindowItem? {
+        rows.first { $0.pid == frontPID && !$0.hidden && !$0.minimized && !$0.remembered && !$0.lost(screens) }
+    }
+    var subjects: [WindowItem] {
+        if let filling { return [filling.anchor] + [current].compactMap { $0 } }
+        if hold {
+            let moves = switchMoves
+            if !moves.isEmpty { return moves.map(\.window) }
+        }
+        return multiple ? group : [current].compactMap { $0 }
+    }
     var targetDisplay: Display? {
+        if let filling { return filling.screen }
+        if hold { return switchScreen }
         if let dest = screens.first(where: { $0.id == destination }) { return dest }
         return subjects.first?.screen(screens) ?? screens.first(where: { $0.id == mouseScreenID }) ?? screens.first
     }
     var filtered: [WindowItem] {
-        candidates(scope).enumerated().compactMap { i,w -> (Int,Int,WindowItem)? in
-            let fields = [w.app, w.title, w.status(screens) ?? "", w.screen(screens)?.name ?? ""]
+        var items = switchCandidates(candidates(scope))
+        if let filling {
+            items.removeAll { $0.id == filling.anchor.id || $0.full || $0.remembered }
+        }
+        let sort = order
+        if query.isEmpty && sort == .recent { return groupRows(items) }
+        let ordered = items.compactMap { row -> (score: Int, key: String, row: WindowItem)? in
+            let fields = [row.app, row.title, session.aliases[row.id] ?? "", row.status(screens) ?? "", row.screen(screens)?.name ?? ""]
             guard let score = Search.score(query, fields: fields) else { return nil }
-            return (score, i, w)
-        }.sorted { a,b in a.0 == b.0 ? a.1 < b.1 : a.0 > b.0 }.map { $0.2 }
+            return (score, sort.key(row,screens:screens), row)
+        }.sorted { a,b in
+            if a.score != b.score { return a.score > b.score }
+            return a.key.localizedStandardCompare(b.key) == .orderedAscending
+        }.map { $0.row }
+        return groupRows(ordered)
     }
     func candidates(_ group: Scope) -> [WindowItem] {
         switch group {
@@ -99,17 +173,28 @@ final class DeckModel: ObservableObject {
     }
     func step(_ delta: Int) {
         let items = filtered
-        if loading && items.isEmpty { pendingDelta += delta; return }
+        if loading && rows.isEmpty { pendingDelta += delta; return }
+        if items.isEmpty { selected = nil; return }
         if let i = Cycle.index(current: items.firstIndex { $0.id == selected }, delta: delta, count: items.count) {
             selected = items[i].id
             if !multiple { destination = nil }
         }
     }
     func release() {
-        guard hold else { return }
+        guard let state = quick else { return }
+        if loading && (rows.isEmpty || state.hasLayout) {
+            quick?.waiting = true
+            return
+        }
+        let error = switchError
+        let moves = switchMoves
         hold = false
-        if loading && rows.isEmpty { commitAfterScan = true; return }
-        if current != nil { activate() }
+        if let error { feedback(error); return }
+        if !state.hasLayout { activate() }
+        else if moves.isEmpty { feedback("배치할 창을 다시 확인하세요") }
+        else if moves.count == 1, let screen = Display.best(for:moves[0].target,in:screens) {
+            placeSingle(moves[0],tile:state.tile,on:screen)
+        } else { run(moves,exchange:state.swapping) }
     }
 
     func choose(_ item: WindowItem) {
@@ -119,6 +204,8 @@ final class DeckModel: ObservableObject {
     }
     func mark(_ item: WindowItem) {
         hold = false
+        filling = nil
+        ratio = nil
         if let i = marked.firstIndex(of: item.id) { marked.remove(at: i) }
         else if marked.count < 4 { marked.append(item.id) }
         else { feedback("창은 한 번에 4개까지 선택할 수 있어요"); return }
@@ -129,7 +216,7 @@ final class DeckModel: ObservableObject {
         }
         focus()
     }
-    func clearGroup() { marked = []; destination = nil; if !demo { gap = CGFloat(prefs.gap) }; focus() }
+    func clearGroup() { ratio = nil; marked = []; destination = nil; if !demo { gap = CGFloat(prefs.gap) }; focus() }
     func feedback(_ text: String) {
         feedbackID += 1
         let token = feedbackID
@@ -149,13 +236,19 @@ final class DeckModel: ObservableObject {
         access = allowed
         if !allowed {
             requestID += 1
+            scanningBackground = false
             loading = false
-            commitAfterScan = false
             pendingDelta = 0
             cache = []
+            automation = WindowAutomation()
+            excludedWindows = []
             rows = []
             undoStack = []
             sessionUndo = []
+            session = WindowSession()
+            savedSession = WindowSession()
+            filling = nil
+            recording = nil
             hold = false
             page = .welcome
         }
@@ -163,9 +256,10 @@ final class DeckModel: ObservableObject {
     }
     func show(quick delta: Int = 0, preview: Bool = false) {
         requestID += 1
+        scanningBackground = false
         hold = false
-        commitAfterScan = false
         pendingDelta = 0
+        recording = nil
         scope = .all
         samePID = nil
         marked = []
@@ -174,9 +268,12 @@ final class DeckModel: ObservableObject {
         message = ""
         selected = nil
         loading = false
+        filling = nil
+        ratio = nil
         if demo != preview {
-            if preview { sessionUndo = undoStack; undoStack = [] }
+            if preview { sessionUndo = undoStack; undoStack = []; savedSession = session }
             else {
+                session = savedSession
                 undoStack = sessionUndo
                 gap = CGFloat(prefs.gap)
             }
@@ -188,6 +285,13 @@ final class DeckModel: ObservableObject {
         setID = nil
         if preview {
             page = .deck
+            session = WindowSession()
+            demoOptions = prefs.options ?? DeckOptions()
+            demoOrder = .recent
+            demoInputs = InputSettings(commands:CommandMap(enabled:true))
+            demoBackup = nil
+            demoRules = WindowRules()
+            demoExcluded = []
             screens = Demo.screens
             mouseScreenID = screens.first?.id
             rows = Demo.items()
@@ -201,13 +305,13 @@ final class DeckModel: ObservableObject {
             mouseScreenID = number?.uint32Value
             frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
             rows = cache.isEmpty ? [] : WindowBridge.ordered(cache, front:frontPID, recency:history)
-            hold = delta != 0
-            if !rows.isEmpty {
-                let i = rows.firstIndex(where: { $0.pid == frontPID && !$0.hidden && !$0.minimized && !$0.remembered })
-                if let i { rows.insert(rows.remove(at: i), at: 0) }
-                selected = rows.first?.id
-                if delta != 0 && (delta < 0 || i != nil) { step(delta) }
-            } else { pendingDelta = delta }
+            if let id = frontWindow?.id, let i = rows.firstIndex(where: { $0.id == id }) {
+                rows.insert(rows.remove(at:i),at:0)
+            }
+            if delta != 0 {
+                loading = rows.isEmpty
+                beginSwitch(delta,origin:frontWindow)
+            } else { selected = filtered.first?.id }
             // A quick release can use the warm list. Avoid queueing a full AX scan in front of it.
             if hold && !rows.isEmpty {
                 let version = requestID
@@ -217,11 +321,13 @@ final class DeckModel: ObservableObject {
                 }
             } else { refresh() }
         } else { page = .welcome }
+        appearanceChanged()
         focus()
     }
     func refresh(background: Bool = false) {
         guard access, !busy, !demo else { return }
-        if background && loading { return }
+        if background && (loading || scanningBackground) { return }
+        scanningBackground = background
         requestID += 1
         let token = requestID
         if !background { loading = true }
@@ -231,46 +337,90 @@ final class DeckModel: ObservableObject {
             let result = WindowBridge.scan(apps, previous: old, front: front, recency: recency)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.requestID == token, self.access else { return }
+                self.scanningBackground = false
                 self.cache = result
-                if background { return }
-                self.screens = Display.connected
-                self.loading = false
-                let wasEmpty = self.rows.isEmpty
-                let priorOrder = self.rows.map { $0.id }
-                if self.hold && !wasEmpty {
-                    self.rows = result.sorted {
-                        (priorOrder.firstIndex(of: $0.id) ?? Int.max) < (priorOrder.firstIndex(of: $1.id) ?? Int.max)
-                    }
-                } else { self.rows = result }
-                self.marked.removeAll { id in !result.contains { $0.id == id } }
-                if self.groupLayout.tiles.count != self.marked.count {
-                    self.groupLayout = self.marked.count == 3 ? .focus : .pair
+                let connected = Display.connected
+                let rules = self.prefs.rules ?? WindowRules()
+                let moves = self.automation.plan(rows:result,screens:connected,rules:rules,gap:CGFloat(self.prefs.gap),
+                                                 background:background && !self.panelVisible())
+                if background {
+                    if !moves.isEmpty { self.run(moves,automatic:connected) }
+                    return
                 }
-                if !self.filtered.contains(where: { $0.id == self.selected }) { self.selected = self.filtered.first?.id }
-                if self.pendingDelta != 0 {
-                    let delta = self.pendingDelta
-                    self.pendingDelta = 0
-                    let hasFront = self.rows.contains { $0.pid == self.frontPID && !$0.hidden && !$0.minimized && !$0.remembered }
-                    self.step(delta > 0 && !hasFront ? delta - 1 : delta)
-                }
-                if self.commitAfterScan {
-                    self.commitAfterScan = false
-                    if self.current != nil { self.activate() }
-                }
+                self.screens = connected
+                self.acceptScan(result)
             }
         }
     }
 
+    func acceptScan(_ result: [WindowItem]) {
+        loading = false
+        let wasEmpty = rows.isEmpty
+        if hold && !wasEmpty {
+            let index = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id,$0.offset) })
+            rows = result.sorted { (index[$0.id] ?? Int.max) < (index[$1.id] ?? Int.max) }
+        } else { rows = result }
+        marked.removeAll { id in !result.contains { $0.id == id } }
+        if groupLayout.tiles.count != marked.count {
+            groupLayout = marked.count == 3 ? .focus : .pair
+        }
+        if filling != nil && filtered.isEmpty && query.isEmpty {
+            filling = nil
+            destination = nil
+            if !demo { cancel(); return }
+        }
+        if hold && wasEmpty {
+            quick?.origin = frontWindow?.id
+            selected = filtered.first { $0.id == quick?.origin }?.id
+        } else if !filtered.contains(where: { $0.id == selected }) {
+            // Never redirect a pending layout to another window if the highlighted one vanished.
+            if hold && selected != nil {
+                hold = false
+                feedback("선택한 창이 사라져 전환을 취소했어요")
+            }
+            selected = filtered.first?.id
+        }
+        if pendingDelta != 0 {
+            let delta = pendingDelta
+            pendingDelta = 0
+            step(delta)
+        }
+        if let filling, !result.contains(where:{ $0.id == filling.anchor.id }) || !screens.contains(filling.screen) {
+            self.filling = nil
+            destination = nil
+        }
+        if hold { syncPanel() }
+        if quick?.waiting == true { release() }
+    }
+
+    func didHide() {
+        recording = nil
+        filling = nil
+        guard demo else { return }
+        demo = false
+        session = savedSession
+        appearanceChanged()
+        undoStack = sessionUndo
+        rows = []
+        screens = []
+        demoRules = WindowRules()
+        demoExcluded = []
+    }
     func cancel() {
         requestID += 1
+        scanningBackground = false
         loading = false
-        commitAfterScan = false
         pendingDelta = 0
         hold = false
         close()
     }
     func goBack() {
-        if page == .nameSet { page = renaming ? .library : .deck; message = ""; focus() }
+        if recording != nil { recording = nil; message = "" }
+        else if page == .advanced { page = .settings; message = "" }
+        else if page == .timeline || page == .inspector { page = .deck; message = ""; focus() }
+        else if page == .commands { page = commandsReturn; message = ""; focus() }
+        else if page == .rules { page = rulesReturn; focus() }
+        else if page == .nameSet { page = renaming ? .library : .deck; message = ""; focus() }
         else if page == .library {
             if deleting { deleting = false; return }
             message = ""
@@ -280,6 +430,7 @@ final class DeckModel: ObservableObject {
         else if page == .settings { page = settingsReturn; focus() }
         else if page == .guide { page = demo || access ? .deck : .welcome; focus() }
         else if !query.isEmpty { search("") }
+        else if filling != nil { filling = nil; destination = nil; if !demo { cancel() } }
         else if !marked.isEmpty { clearGroup() }
         else { cancel() }
     }
@@ -292,6 +443,7 @@ final class DeckModel: ObservableObject {
     func activate() {
         if multiple { placeGroup(); return }
         guard let row = current else { return }
+        if let filling { completeFill(filling,with:row); return }
         let needsRescue = row.lost(screens)
         let moving = destination != nil && destination != row.screen(screens)?.id
         if (needsRescue || moving) && !row.full { transfer(); return }
@@ -306,34 +458,41 @@ final class DeckModel: ObservableObject {
     }
     func transfer() {
         guard let s = targetDisplay, let row = current else { return }
-        let rect = row.bounds.isEmpty ? defaultRect(s) : s.transfer(row.bounds, from: row.screen(screens))
+        let rect = row.bounds.isEmpty ? s.defaultRect : s.transfer(row.bounds, from: row.screen(screens))
         run([Placement(window: row, target: rect)])
-    }
-    func defaultRect(_ screen: Display) -> CGRect {
-        screen.work.insetBy(dx: (screen.work.width * 0.14).rounded(), dy: (screen.work.height * 0.12).rounded())
     }
     func arrange(_ t: Tile) {
         guard !multiple, let row = current, let screen = targetDisplay else { return }
-        let rect = t.frame(in: screen.work, current: row.bounds.isEmpty ? defaultRect(screen) : row.bounds, gap: gap)
-        run([Placement(window: row, target: rect)])
+        let rect = t.frame(in: screen.work, current: row.bounds.isEmpty ? screen.defaultRect : row.bounds, gap: gap)
+        placeSingle(Placement(window:row,target:rect),tile:t,on:screen)
     }
     func placeGroup() {
-        guard let screen = targetDisplay, group.count == groupLayout.tiles.count else { return }
-        let moves = zip(group,groupLayout.tiles).map { row,tile in
-            Placement(window: row, target: tile.frame(in: screen.work, current: row.bounds, gap: gap))
-        }
-        run(moves)
+        run(groupMoves)
+    }
+    func swapGroup() {
+        let pair = group
+        guard pair.count == 2 else { feedback("맞바꿀 창 두 개를 선택하세요"); return }
+        let moves = Placement.exchange(pair[0],pair[1],screens:screens)
+        guard !moves.isEmpty else { feedback("전체 화면이 아니고 위치나 크기가 다른 두 창을 고르세요"); return }
+        run(moves,exchange:true)
     }
     func undo() {
         guard !busy, let actions = undoStack.last else { return }
         run(actions, reverting: true)
     }
-    private func run(_ actions: [Placement], focusOnly: Bool = false, reverting: Bool = false) {
+    func run(_ actions: [Placement], focusOnly: Bool = false, reverting: Bool = false, exchange: Bool = false,
+             automatic: [Display]? = nil, suggestion:FillRequest? = nil, partner:WindowItem? = nil) {
         guard !busy, !actions.isEmpty else { return }
         if !focusOnly && !reverting && actions.contains(where: { $0.window.full }) {
             feedback("전체 화면을 종료한 다음 배치하세요"); return
         }
         hold = false
+        filling = nil
+        if !focusOnly { session.pair = nil }
+        let linking = partner.map { [Placement(window:$0,target:$0.bounds)] + actions } ?? actions
+        let linkable = options.linked && !focusOnly && !exchange && !reverting && automatic == nil &&
+            linking.count == 2 && screens.contains { screen in linking.allSatisfy { screen.work.contains($0.target) } }
+        let pair = linkable ? LinkedPair(linking) : nil
         if demo {
             var old = [Placement]()
             for action in actions {
@@ -347,22 +506,26 @@ final class DeckModel: ObservableObject {
             if reverting { undoStack.removeLast() }
             else if !focusOnly { undoStack.append(old) }
             if undoStack.count > 12 { undoStack.removeFirst() }
+            if !focusOnly { session.pair = pair }
             selected = actions.first?.window.id
             if scope == .recovery || !filtered.contains(where: { $0.id == selected }) { scope = .all; query = "" }
             destination = nil
             feedback(reverting ? "배치를 되돌렸어요" : focusOnly ? "예시 창을 앞으로 가져왔어요" : "예시 창 \(actions.count)개를 배치했어요")
+            if let suggestion { suggest(suggestion) }
             return
         }
         busy = true
         requestID += 1
+        scanningBackground = false
         loading = false
-        close()
-        let displaySnapshot = screens
+        if automatic == nil { close() }
+        let displaySnapshot = automatic ?? screens
         worker.async { [weak self] in
-            let result = WindowBridge.perform(actions, focusOnly: focusOnly, screens: displaySnapshot)
+            let result = WindowBridge.perform(actions, focusOnly: focusOnly, screens: displaySnapshot, exchange:exchange, quiet:automatic != nil)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.busy = false
+                guard self.access else { return }
                 if reverting {
                     _ = self.undoStack.popLast()
                 } else if !result.previous.isEmpty {
@@ -371,7 +534,15 @@ final class DeckModel: ObservableObject {
                 }
                 if let error = result.errors.first { self.toast(error) }
                 else if result.adjusted > 0 { self.toast("앱의 크기 제한에 맞춰 배치했어요") }
-                self.refresh(background: true)
+                else if automatic != nil && !result.previous.isEmpty { self.toast("창 \(result.previous.count)개 자동 배치 · 패널에서 ⌘Z로 되돌리기") }
+                if result.errors.isEmpty && result.adjusted == 0 {
+                    if !focusOnly { self.session.pair = pair }
+                    if let suggestion, !self.panelVisible() {
+                        self.suggest(suggestion)
+                        return
+                    }
+                }
+                self.refresh(background: !self.panelVisible())
             }
         }
     }
@@ -402,5 +573,127 @@ enum Demo {
             make(1,"Safari","Apple Developer Documentation","/Applications/Safari.app",CGRect(x: -1920,y: 48,width: 960,height: 865)),
             make(5,"터미널","DachsDeck — zsh","/System/Applications/Utilities/Terminal.app",CGRect(x: 680,y: 270,width: 800,height: 516))
         ]
+    }
+}
+
+extension DeckModel {
+    func commandNotice(_ text:String) {
+        if demo || panelVisible() { feedback(text) } else { toast(text) }
+    }
+
+    // Panel commands target the selection. A global command checks the live focused AX window
+    // instead of guessing from the last panel selection or a stale front-to-back order.
+    func executeDirect(_ command:DeckCommand) {
+        guard !busy else { return }
+        hold = false
+        if command == .undo {
+            if !demo { screens = Display.connected }
+            if undoStack.isEmpty { commandNotice("되돌릴 배치가 없어요") } else { undo() }
+            return
+        }
+        if demo || panelVisible() {
+            applyCommand(command,focused:current,windows:rows)
+            return
+        }
+        guard access, WindowBridge.permitted else { setPermission(false); return }
+        let apps = AppInfo.snapshot(), old = cache, recency = history
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let displays = Display.connected
+        let pointer = Display.mouseScreen()?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        requestID += 1
+        let token = requestID
+        scanningBackground = false
+        loading = false
+        busy = true
+        worker.async { [weak self] in
+            let focused: WindowItem?
+            let windows: [WindowItem]
+            if command.needsList {
+                let initial = pid.flatMap(WindowBridge.focusedWindow)
+                windows = WindowBridge.scan(apps,previous:old,front:pid,recency:recency)
+                if let initial, let current = pid.flatMap(WindowBridge.focusedWindow), CFEqual(initial,current) {
+                    focused = windows.first { row in row.pid == pid && row.ax.map { CFEqual($0,current) } == true }
+                } else { focused = nil }
+            } else {
+                // One-window commands should not wait for every document in the front app.
+                focused = apps.first(where:{ $0.pid == pid }).flatMap { WindowBridge.focusedItem($0,previous:old) }
+                windows = []
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.busy = false
+                guard self.requestID == token, self.access, !self.demo, !self.panelVisible(), displays == Display.connected,
+                      pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+                if command.needsList { self.cache = windows }
+                self.screens = displays
+                self.mouseScreenID = pointer?.uint32Value
+                self.gap = CGFloat(self.prefs.gap)
+                self.applyCommand(command,focused:focused,windows:windows)
+            }
+        }
+    }
+
+    private func applyCommand(_ command:DeckCommand, focused:WindowItem?, windows:[WindowItem]) {
+        switch command {
+        case .workset(let id):
+            guard let item = library.first(where:{ $0.id == id }) else { commandNotice("저장한 조합을 확인하세요"); return }
+            applySet(item,windows:windows)
+            return
+        case .favorite(let number):
+            guard let row = windows.first(where:{ $0.id == session.favorites[number] }) else {
+                commandNotice("즐겨찾기에 창을 먼저 등록하세요"); return
+            }
+            run([Placement(window:row,target:row.bounds)],focusOnly:true)
+            return
+        case .gather: gather(windows); return
+        case .concentrate:
+            toggleFocus((demo || panelVisible()) && !marked.isEmpty ? group : [focused].compactMap { $0 },windows:windows)
+            return
+        default: break
+        }
+        guard let row = focused else { commandNotice("현재 창을 확인할 수 없어요"); return }
+        guard !row.full else { commandNotice("전체 화면을 먼저 종료하세요"); return }
+        guard demo || panelVisible() || row.canAutoPlace else { commandNotice("선택할 수 있는 일반 창이 없어요"); return }
+        let previous = windows.first {
+            $0.id != row.id && $0.canAutoPlace && !$0.lost(screens) && (demo || $0.rank < 100000) && !excludedFromSwitch($0)
+        }
+        let source = row.screen(screens)
+        let pointer = screens.first { $0.id == mouseScreenID }
+        guard let display = source ?? pointer ?? screens.first else { return }
+        let bounds = row.bounds.isEmpty ? display.defaultRect : row.bounds
+        switch command {
+        case .neighbor(let direction):
+            let candidates = windows.filter { !$0.lost(screens) && !excludedFromSwitch($0) && (demo || $0.rank < 100000) }
+            guard let next = direction.nearest(to:row,in:candidates) else { commandNotice("해당 방향에 창이 없어요"); return }
+            run([Placement(window:next,target:next.bounds)],focusOnly:true)
+        case .zoom: zoom(row,on:display)
+        case .tile(let tile):
+            placeSingle(Placement(window:row,target:tile.frame(in:display.work,current:bounds,gap:gap)),tile:tile,on:display)
+        case .here:
+            guard let pointer else { commandNotice("포인터가 있는 화면을 찾을 수 없어요"); return }
+            run([Placement(window:row,target:Tile.center.frame(in:pointer.work,current:bounds))])
+        case .nextDisplay,.previousDisplay:
+            guard screens.count > 1, let index = screens.firstIndex(of:display) else {
+                commandNotice("다른 모니터가 연결되어 있지 않아요"); return
+            }
+            let offset = command == .nextDisplay ? 1 : screens.count - 1
+            let target = screens[(index + offset) % screens.count]
+            run([Placement(window:row,target:target.transfer(bounds,from:source))])
+        case .previousWindow,.swap,.pair,.stack:
+            guard let previous else { commandNotice("함께 사용할 직전 창이 없어요"); return }
+            if command == .previousWindow {
+                run([Placement(window:previous,target:previous.bounds)],focusOnly:true)
+            } else if command == .swap {
+                let actions = Placement.exchange(row,previous,screens:screens)
+                guard !actions.isEmpty else { commandNotice("두 창의 위치와 크기를 확인하세요"); return }
+                run(actions,exchange:true)
+            } else {
+                let layout:GroupLayout = command == .pair ? .pair : .split
+                run(zip([row,previous],layout.tiles).map { item,tile in
+                    Placement(window:item,target:tile.frame(in:display.work,current:item.bounds,gap:gap))
+                })
+            }
+        default: break
+        }
     }
 }

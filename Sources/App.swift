@@ -3,12 +3,15 @@ import SwiftUI
 import Carbon.HIToolbox
 
 final class DeckPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    private let interactive: Bool
+    override var canBecomeKey: Bool { interactive }
     override var canBecomeMain: Bool { false }
 
     init(model: DeckModel) {
+        interactive = !model.testing
         super.init(contentRect:NSRect(x:0,y:0,width:RootView.width,height:RootView.height),
                    styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        ignoresMouseEvents = !interactive
         title = "DachsDeck"
         isFloatingPanel = true
         isOpaque = false
@@ -25,7 +28,15 @@ final class DeckPanel: NSPanel {
         view.sizingOptions = []
         contentView = view
         setContentSize(NSSize(width:RootView.width,height:RootView.height))
-        appearance = NSAppearance(named:.darkAqua)
+        appearance = model.options.theme.appearance
+    }
+    func fit(_ model:DeckModel) {
+        guard interactive, let area = Display.mouseScreen()?.visibleFrame else { return }
+        let style = model.useStage ? model.style : .classic
+        let size = style.size(in:area.size,count:model.useStage ? model.filtered.count : 0)
+        hasShadow = !style.fillsScreen
+        if frame.size != size { setContentSize(size) }
+        moveToPointerScreen()
     }
     func moveToPointerScreen() {
         guard let area = Display.mouseScreen()?.visibleFrame else { center(); return }
@@ -47,7 +58,14 @@ final class DeckPanel: NSPanel {
 final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let model = DeckModel()
     lazy var panel = DeckPanel(model:model)
+    private lazy var shortcutGuide = ShortcutGuide(model:model)
     lazy var keys = Hotkeys()
+    lazy var gesture = PointerGesture(showHUD:!testMode)
+    private let scrollFilter = ScrollFilter()
+    private let commandTab = CommandTab()
+    private let outline = WindowOutline()
+    private let linkedResize = LinkedResize()
+    private var gestureKey: Int?
     private var item: NSStatusItem!
     private var eventMonitor: Any?
     private var clickMonitor: Any?
@@ -68,6 +86,30 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if testMode { runChecks(); return }
         panel.delegate = self
+        model.syncPanel = { [weak self] in
+            guard let self, self.panel.isVisible else { return }
+            if self.model.hold { self.panel.fit(self.model) }
+            else {
+                // A normal key release hides the panel. Avoid flashing the search panel first.
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.panel.isVisible, !self.model.hold else { return }
+                    self.panel.fit(self.model)
+                }
+            }
+        }
+        model.presentPanel = { [weak self] in self?.show() }
+        model.appearanceChanged = { [weak self] in
+            guard let self else { return }
+            self.panel.appearance = self.model.options.theme.appearance
+            self.model.updater.schedule(self.model.prefs.options?.autoUpdate == true)
+        }
+        if let error = UserDefaults.standard.string(forKey:"lastUpdateError") {
+            model.updater.status = "지난 업데이트 실패 · " + error
+            UserDefaults.standard.removeObject(forKey:"lastUpdateError")
+        }
+        model.appearanceChanged()
+        outline.observe(model)
+        linkedResize.start(model)
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         if let button = item.button {
             button.image = NSImage(systemSymbolName:"rectangle.stack",accessibilityDescription:"DachsDeck")
@@ -76,6 +118,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.sendAction(on:[.leftMouseUp,.rightMouseUp])
             button.toolTip = "DachsDeck · \(model.prefs.searchHint) · 우클릭으로 설정"
         }
+        model.panelVisible = { [weak self] in self?.panel.isVisible == true }
         model.close = { [weak self] in self?.hide() }
         model.focus = { [weak self] in DispatchQueue.main.async { self?.panel.focusSearch() } }
         model.request = { [weak self] in
@@ -85,25 +128,36 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         model.toast = { [weak self] text in self?.toast(text) }
         model.syncHotkeys = { [weak self] in self?.install() }
-        keys.callback = { [weak self] id in self?.hotkey(id) }
+        model.syncScroll = { [weak self] in self?.configureScrolling() }
+        scrollFilter.observed = { [weak self] device in
+            guard let self, self.model.page == .commands, self.model.inputTab == .scroll,
+                  !self.model.demo, self.model.lastScroll != device, self.panel.isVisible else { return }
+            self.model.lastScroll = device
+        }
+        scrollFilter.failed = { [weak self] in self?.model.scrollActive = false }
+        connectHotkeys()
         model.access = WindowBridge.permitted
         install()
         let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(self, selector:#selector(workspaceEvent(_:)),name:NSWorkspace.didActivateApplicationNotification,object:nil)
-        center.addObserver(self, selector:#selector(workspaceEvent(_:)),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
-        NotificationCenter.default.addObserver(self,selector:#selector(workspaceEvent(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
-        eventMonitor = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.leftMouseDown,.rightMouseDown]) { [weak self] event in
-            guard let self, self.panel.isVisible, event.window === self.panel else { return event }
-            if event.type != .keyDown {
-                self.model.hold = false
-                return event
-            }
-            let composing = (self.panel.firstResponder as? NSTextView)?.hasMarkedText() == true
-            return self.model.processKey(event,composing:composing) ? nil : event
+        for event in [NSWorkspace.didActivateApplicationNotification,NSWorkspace.didLaunchApplicationNotification,NSWorkspace.didTerminateApplicationNotification] {
+            center.addObserver(self,selector:#selector(workspaceEvent(_:)),name:event,object:nil)
         }
+        center.addObserver(self, selector:#selector(workspaceEvent(_:)),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
+        for name in [NSWorkspace.sessionDidResignActiveNotification,NSWorkspace.screensDidSleepNotification,NSWorkspace.willSleepNotification] {
+            center.addObserver(self,selector:#selector(dismissGuide(_:)),name:name,object:nil)
+        }
+        NotificationCenter.default.addObserver(self,selector:#selector(workspaceEvent(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
+        installPanelMonitor()
         permissionsTimer = Timer.scheduledTimer(withTimeInterval:2.0,repeats:true) { [weak self] _ in
-            guard let self, self.waitingForPermission || self.panel.isVisible else { return }
-            self.recheck()
+            guard let self else { return }
+            if self.waitingForPermission || self.panel.isVisible || self.model.prefs.commands?.enabled == true ||
+                self.model.prefs.scroll?.enabled == true || self.model.prefs.cycle == .command ||
+                self.model.prefs.guideEnabled { self.recheck() }
+            if self.model.access && !self.panel.isVisible && !self.model.demo &&
+                self.model.automation.needsScan(rules:self.model.rules) {
+                if WindowBridge.permitted { self.model.refresh(background:true) }
+                else { self.model.setPermission(false) }
+            }
         }
         let db = UserDefaults.standard
         if db.bool(forKey:"hasLaunched") && model.prefs.quiet && model.access {
@@ -113,17 +167,90 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         db.set(true,forKey:"hasLaunched")
     }
+    func connectHotkeys() {
+        commandTab.allowed = { [weak self] in
+            guard let self else { return false }
+            return self.model.access && !self.model.busy && !self.model.paused &&
+                !self.model.demo && !self.model.fileDialog && self.model.prefs.cycle == .command &&
+                (!self.panel.isVisible || self.model.page == .deck)
+        }
+        commandTab.onTab = { [weak self] id in
+            DispatchQueue.main.async {
+                guard let self, self.commandTab.allowed() else { return }
+                self.hotkey(id)
+            }
+        }
+        commandTab.unavailable = { [weak self] in
+            self?.model.hold = false
+            self?.model.failedKeys.append(CycleKey.command.rawValue)
+        }
+        keys.callback = { [weak self] id in self?.hotkey(id) }
+        keys.released = { [weak self] key in self?.finishGesture(key.code) }
+    }
+    func installPanelMonitor() {
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp,.flagsChanged,.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
+            guard let self else { return event }
+            if self.shortcutGuide.tracking && event.type != .keyUp { self.shortcutGuide.observe(event) }
+            guard event.type != .otherMouseDown, self.panel.isVisible, event.window === self.panel else { return event }
+            if event.type == .keyUp {
+                if self.finishGesture(Int(event.keyCode)) { return nil }
+                return event
+            }
+            if event.type == .flagsChanged {
+                if self.model.hold && !event.modifierFlags.contains(self.model.switchCycle.releaseFlag) {
+                    self.timer?.invalidate()
+                    self.model.release()
+                }
+                return event
+            }
+            if event.type != .keyDown {
+                if self.model.useStage { return event }
+                self.model.hold = false
+                return event
+            }
+            let composing = (self.panel.firstResponder as? NSTextView)?.hasMarkedText() == true
+            if !composing && self.model.demo && !self.model.hold && self.model.page == .deck && self.model.commands.enabled,
+               let binding = self.model.commands.keys.first(where:{ $0.value == KeyChord(event) }) {
+                if !event.isARepeat {
+                    if binding.key == .gesture { self.gestureKey = Int(event.keyCode) }
+                    self.dispatchCommand(binding.key)
+                }
+                return nil
+            }
+            let handled = self.model.processKey(event,composing:composing)
+            if self.model.hold && self.timer?.isValid != true { self.watchSwitchRelease() }
+            return handled ? nil : event
+        }
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !testMode { show() }
         return true
     }
+    private func configureScrolling() {
+        scrollFilter.configure(model.prefs.scroll ?? ScrollSettings(),access:model.access && !testMode && !model.paused)
+        model.scrollActive = scrollFilter.active
+    }
     private func install() {
-        model.failedKeys = keys.install(access:model.access,prefs:model.prefs)
+        configureScrolling()
+        shortcutGuide.configure()
+        gesture.cancel()
+        gestureKey = nil
+        if model.paused { keys.reset(); model.failedKeys = [] }
+        else { model.failedKeys = keys.install(access:model.access,prefs:model.prefs,library:model.savedSets) }
+        commandTab.stop()
+        if model.prefs.cycle == .command && !model.paused && model.access && !testMode && !commandTab.start() {
+            model.failedKeys.append(CycleKey.command.rawValue)
+        }
+        item?.button?.sendAction(on:menuGestures ? [.leftMouseDown,.rightMouseUp] : [.leftMouseUp,.rightMouseUp])
         item?.button?.toolTip = model.failedKeys.isEmpty ? "DachsDeck · \(model.prefs.searchHint) · 우클릭으로 설정" : "DachsDeck · 단축키 충돌  " + model.failedKeys.joined(separator:" ")
     }
     private func recheck() {
-        if model.page == .settings { model.readLogin() }
+        if model.page == .settings && !model.demo && panel.isVisible {
+            model.readLogin()
+            let permitted = CGPreflightScreenCaptureAccess()
+            if model.captureAllowed != permitted { model.captureAllowed = permitted }
+        }
         let prior = model.access
         model.setPermission(WindowBridge.permitted)
         if !prior && model.access {
@@ -132,9 +259,36 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             else { model.refresh(background:true); toast("DachsDeck 준비 완료   " + model.prefs.searchHint) }
         }
     }
+    @objc private func dismissGuide(_ note: Notification) { shortcutGuide.cancel() }
     @objc private func workspaceEvent(_ note: Notification) {
-        if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-           app.activationPolicy == .regular { model.remember(app.processIdentifier) }
+        if note.name == NSWorkspace.didActivateApplicationNotification ||
+            note.name == NSWorkspace.activeSpaceDidChangeNotification ||
+            note.name == NSApplication.didChangeScreenParametersNotification { shortcutGuide.cancel() }
+        if note.name == NSApplication.didChangeScreenParametersNotification {
+            gesture.cancel()
+            model.session.pair = nil
+            let screens = Display.connected
+            if model.prefs.rules?.reconnect == true { model.automation.displaysChanged(screens) }
+            if model.hold && !model.demo && screens != model.screens {
+                model.hold = false
+                model.screens = screens
+                model.feedback("화면 구성이 바뀌어 전환을 취소했어요")
+                panel.moveToPointerScreen()
+            }
+        }
+        if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+            let pid = app.processIdentifier
+            switch note.name {
+            case NSWorkspace.didLaunchApplicationNotification:
+                guard model.access, !model.demo, let bundle = app.bundleIdentifier,
+                      !model.launching.contains(bundle), model.rules.apps[bundle]?.tile != nil else { return }
+                model.automation.launched(pid,bundle:bundle,rules:model.rules)
+            case NSWorkspace.didTerminateApplicationNotification:
+                model.automation.terminated(pid)
+                guard app.activationPolicy == .regular else { return }
+            default: if app.activationPolicy == .regular { model.remember(pid) }
+            }
+        }
         scheduleScan()
     }
     private func scheduleScan() {
@@ -153,7 +307,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc private func menuPress(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp || NSEvent.modifierFlags.contains(.control) {
-            hide()
+            model.cancel()
             let menu = NSMenu()
             func line(_ name: String, _ action: Selector) -> NSMenuItem {
                 let entry = NSMenuItem(title:name,action:action,keyEquivalent:"")
@@ -166,9 +320,14 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 _ = line("다시 찾기" + (model.prefs.rescue ? "     ⌃⌥R" : ""),#selector(recover))
                 if !model.savedSets.isEmpty { _ = line("저장한 조합…",#selector(worksets)) }
             }
+            _ = line("창 전환 방식…",#selector(switchSettings))
             _ = line("사용법",#selector(guide))
             _ = line("예시 창으로 체험",#selector(explore))
             menu.addItem(.separator())
+            _ = line(model.paused ? "단축키와 스크롤 다시 켜기" : "단축키와 스크롤 일시 중지",#selector(togglePause))
+            if !model.session.minimized.isEmpty && !model.demo { _ = line("집중 모드 종료",#selector(restoreFocus)) }
+            _ = line("단축키와 제스처…",#selector(commandSettings))
+            _ = line("마우스와 트랙패드 스크롤…",#selector(scrollSettings))
             _ = line("설정…     ⌘,",#selector(settings))
             model.readLogin()
             let loginItem = line(model.login == .approval ? "로그인 항목 승인 필요…" : "로그인할 때 자동 실행",#selector(toggleLogin))
@@ -180,7 +339,30 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.menu = menu
             sender.performClick(nil)
             item.menu = nil
+        } else if menuGestures && NSApp.currentEvent?.type == .leftMouseDown && !panel.isVisible {
+            beginGesture(menu:true)
         } else { hotkey(1) }
+    }
+    private var menuGestures: Bool {
+        !model.paused && model.access && model.prefs.commands?.enabled == true && model.prefs.commands?.menuDrag == true
+    }
+    @objc private func togglePause() {
+        model.paused.toggle()
+        install()
+        item.button?.image = NSImage(systemSymbolName:model.paused ? "pause.circle" : "rectangle.stack",accessibilityDescription:"DachsDeck")
+    }
+    @objc private func restoreFocus() {
+        if !model.demo && !model.session.minimized.isEmpty { model.toggleFocus([],windows:[]) }
+    }
+    @objc private func commandSettings() {
+        guard !model.busy else { return }
+        show()
+        model.openCommands()
+    }
+    @objc private func scrollSettings() {
+        guard !model.busy else { return }
+        commandSettings()
+        model.inputTab = .scroll
     }
     @objc private func retryKeys() { install() }
     @objc private func toggleLogin() {
@@ -188,6 +370,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.updateLogin(!model.login.requested)
         if !model.loginError.isEmpty || model.login == .approval { settings() }
     }
+    @objc private func switchSettings() { show(); model.openSwitcherSettings() }
     @objc private func settings() { show(); model.openSettings() }
     @objc private func worksets() { show(); if model.access { model.openLibrary() } }
     @objc private func recover() {
@@ -202,72 +385,153 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func explore() { show(preview:true) }
     @objc private func guide() { show(); model.page = .guide }
     @objc private func quit() { NSApp.terminate(nil) }
+    @discardableResult
+    private func finishGesture(_ code:Int) -> Bool {
+        guard gestureKey == code else { return false }
+        gestureKey = nil
+        guard gesture.active, !gesture.fromMenu else { return false }
+        gesture.finish()
+        return true
+    }
+    private func beginGesture(menu:Bool) {
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let inDemo = model.demo
+        gesture.theme = model.options.theme
+        gesture.begin(menu:menu,map:model.commands,library:model.library) { [weak self] command in
+            guard let self, self.model.demo == inDemo, !self.model.busy else { return }
+            guard command == .panel || inDemo || pid == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
+            self.dispatchCommand(command)
+        }
+    }
+    private func dispatchCommand(_ command:DeckCommand) {
+        guard !model.busy else { return }
+        if panel.isVisible && model.page != .deck { return }
+        model.hold = false
+        if command == .gesture { beginGesture(menu:false); return }
+        gesture.cancel()
+        switch command {
+        case .panel: hotkey(1)
+        case .recovery:
+            if model.demo { model.clearGroup(); model.search(""); model.filter(.recovery) }
+            else { recover() }
+        case .timeline:
+            if !panel.isVisible { show() }
+            if model.page == .deck { model.page = .timeline }
+        case .library,.settings,.rules:
+            if !panel.isVisible { show() }
+            if command == .library { model.openLibrary() }
+            else if command == .rules { model.openRules() }
+            else { model.openSettings() }
+        default: model.executeDirect(command)
+        }
+    }
     private func hotkey(_ id: Int) {
+        shortcutGuide.cancel()
+        guard !model.paused || id == 1 else { return }
+        if model.recording != nil, let key = keys.registered[id] {
+            model.record(key)
+            return
+        }
         if model.busy { toast("창 배치가 끝나면 다시 열어 주세요"); return }
+        if let key = keys.registered[id], model.hold, key.modifiers & cmdKey == 0,
+           model.switchKey(key.code,shift:key.modifiers & shiftKey != 0,repeated:false) { return }
+        if let key = keys.registered[id], var command = keys.custom[id] {
+            if model.demo {
+                guard model.commands.enabled,
+                      let match = model.commands.keys.first(where:{ $0.value == key }) else { return }
+                command = match.key
+            }
+            if command == .gesture { gestureKey = key.code }
+            dispatchCommand(command)
+            return
+        }
+        gesture.cancel()
         if id == 4 { recover(); return }
         if id == 1 {
             if panel.isVisible { model.cancel() } else { show() }
             return
         }
         let delta = id == 2 ? 1 : -1
-        if panel.isVisible && model.page == .deck && !model.demo {
-            model.step(delta)
+        if panel.isVisible && model.page == .deck {
+            model.cycleKey(delta)
+            if model.hold && timer?.isValid != true { watchSwitchRelease() }
         } else if !model.busy {
             show(delta:delta)
         }
     }
     func show(delta: Int = 0, preview: Bool = false) {
+        shortcutGuide.cancel()
+        guard !model.busy else { toast("창 배치가 끝나면 다시 열어 주세요"); return }
         pendingScan?.cancel()
         model.setPermission(WindowBridge.permitted)
         if model.access { waitingForPermission = false }
         model.show(quick:delta,preview:preview)
-        panel.moveToPointerScreen()
+        panel.fit(model)
         panel.makeKeyAndOrderFront(nil)
         panel.focusSearch()
         if clickMonitor == nil {
             clickMonitor = NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] _ in
-                self?.model.cancel()
+                if self?.model.fileDialog != true { self?.model.cancel() }
             }
         }
+        watchSwitchRelease()
+    }
+    private func watchSwitchRelease() {
+        // Carbon may open the panel after the key-up event has already gone by.
         timer?.invalidate()
         if model.hold {
             let t = Timer(timeInterval:0.016,repeats:true) { [weak self] timer in
                 guard let self, self.panel.isVisible, self.model.hold else { timer.invalidate(); return }
-                if !NSEvent.modifierFlags.contains(.option) { timer.invalidate(); self.model.release() }
+                if !NSEvent.modifierFlags.contains(self.model.switchCycle.releaseFlag) { timer.invalidate(); self.model.release() }
             }
             timer = t
             RunLoop.main.add(t,forMode:.common)
         }
     }
     func hide() {
+        outline.hide()
+        gesture.cancel()
+        gestureKey = nil
         timer?.invalidate()
         if let monitor = clickMonitor { NSEvent.removeMonitor(monitor); clickMonitor = nil }
         panel.orderOut(nil)
+        model.hold = false
+        model.didHide()
     }
     func windowDidResignKey(_ notification: Notification) {
         // A native pop-up menu temporarily owns key status. Let it finish before checking.
         DispatchQueue.main.asyncAfter(deadline:.now()+0.14) { [weak self] in
-            guard let self, self.panel.isVisible, !self.panel.isKeyWindow, !NSApp.isActive else { return }
+            guard let self, !self.model.fileDialog, self.panel.isVisible, !self.panel.isKeyWindow, !NSApp.isActive else { return }
             if NSApp.currentEvent?.type == .keyDown { self.model.cancel() }
         }
     }
     func toast(_ text: String) {
         lastToast?.orderOut(nil)
         let hud = NSPanel(contentRect:NSRect(x:0,y:0,width:440,height:46),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        hud.appearance = model.options.theme.appearance
         hud.backgroundColor = .clear
         hud.isOpaque = false
         hud.level = .popUpMenu
         hud.ignoresMouseEvents = true
         hud.hidesOnDeactivate = false
         hud.contentView = NSHostingView(rootView: Text(text).font(.system(size:14,weight:.medium))
-            .foregroundStyle(.white).padding(.horizontal,18).frame(height:44).background(Color.paper,in:Capsule()))
+            .foregroundStyle(Color.primary).padding(.horizontal,18).frame(height:44).background(Color.paper,in:Capsule()))
         if let s = Display.mouseScreen()?.visibleFrame { hud.setFrameOrigin(NSPoint(x:s.midX-hud.frame.width/2,y:s.maxY-100)) }
         hud.orderFrontRegardless()
         lastToast = hud
         DispatchQueue.main.asyncAfter(deadline:.now()+2.8) { hud.orderOut(nil) }
     }
     func applicationWillTerminate(_ notification: Notification) {
-        if !testMode { keys.reset() }
+        shortcutGuide.stop()
+        scrollFilter.stop()
+        commandTab.stop()
+        gesture.cancel()
+        if !testMode {
+            keys.reset()
+            let active = model.demo ? model.liveFocus : model.session.minimized
+            for row in active { _ = WindowBridge.minimize(row,to:false) }
+            model.updater.installOnQuit()
+        }
         if let monitor = eventMonitor { NSEvent.removeMonitor(monitor) }
         if let monitor = clickMonitor { NSEvent.removeMonitor(monitor) }
     }

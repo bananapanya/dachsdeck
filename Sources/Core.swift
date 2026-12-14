@@ -6,6 +6,8 @@ struct Display: Identifiable, Equatable {
     var name: String
     var frame: CGRect
     var work: CGRect
+    var hardwareKey: String? = nil
+    var key: String { hardwareKey ?? "display-\(id)-\(name)" }
 
     static func flip(_ cocoa: CGRect, top: CGFloat) -> CGRect {
         CGRect(x: cocoa.minX, y: top - cocoa.maxY, width: cocoa.width, height: cocoa.height)
@@ -22,6 +24,10 @@ struct Display: Identifiable, Equatable {
             }
         }
         return found
+    }
+
+    var defaultRect: CGRect {
+        work.insetBy(dx: (work.width * 0.14).rounded(), dy: (work.height * 0.12).rounded())
     }
 
     func transfer(_ rect: CGRect, from old: Display?) -> CGRect {
@@ -41,7 +47,7 @@ struct Display: Identifiable, Equatable {
     }
 }
 
-enum Tile: String, CaseIterable, Identifiable {
+enum Tile: String, CaseIterable, Identifiable, Codable {
     case left = "왼쪽 절반", right = "오른쪽 절반", fill = "화면 채우기", center = "가운데"
     case topLeft = "왼쪽 위", topRight = "오른쪽 위", bottomLeft = "왼쪽 아래", bottomRight = "오른쪽 아래"
     case one = "왼쪽 ⅓", two = "가운데 ⅓", three = "오른쪽 ⅓", wide = "왼쪽 ⅔"
@@ -72,7 +78,10 @@ enum Tile: String, CaseIterable, Identifiable {
         if self == .center {
             return Display.fit(current.size, around: CGPoint(x: area.midX, y: area.midY), in: area)
         }
-        let u = unit
+        return Self.frame(unit, in:area,gap:gap)
+    }
+
+    static func frame(_ u: CGRect, in area:CGRect, gap:CGFloat) -> CGRect {
         // Round shared edges identically, including fractional thirds on negative-origin displays.
         let x = { (v: CGFloat) in (area.minX + (area.width - gap)*v).rounded() }
         let y = { (v: CGFloat) in (area.minY + (area.height - gap)*v).rounded() }
@@ -108,6 +117,24 @@ enum Search {
             return initials[Int(n - 0xAC00)/588]
         })
     }
+    // Decompose Hangul syllables to physical Dubeolsik keys, including compound vowels
+    // and final consonants. This also covers a mix of composed and standalone jamo.
+    private static let initialKeys = "r R s e E f a q Q t T d w W c z x v g".components(separatedBy:" ")
+    private static let medialKeys = "k o i O j p u P h hk ho hl y n nj np nl b m ml l".components(separatedBy:" ")
+    private static let finalKeys = " r R rt s sw sg e f fr fa fq ft fx fv fg a q qt t T d w c z x v g".components(separatedBy:" ")
+    private static let jamo = Dictionary(uniqueKeysWithValues:
+        zip(Array("ㄱㄲㄳㄴㄵㄶㄷㄸㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅃㅄㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"),
+            "r R rt s sw sg e E f fr fa fq ft fx fv fg a q Q qt t T d w W c z x v g".components(separatedBy:" ") + medialKeys))
+    static func keyboard(_ input:String) -> String {
+        input.map { c -> String in
+            if let v = c.unicodeScalars.first?.value, (0xAC00...0xD7A3).contains(v) {
+                let n = Int(v - 0xAC00)
+                return initialKeys[n/588] + medialKeys[n/28%21] + finalKeys[n%28]
+            }
+            return jamo[c] ?? String(c)
+        }.joined().lowercased()
+    }
+
     // Each search term may match a different field. Preserve recency for equal scores.
     static func score(_ query: String, fields: [String]) -> Int? {
         let terms = query.split(whereSeparator: { $0.isWhitespace }).map { normalize(String($0)) }
@@ -115,12 +142,16 @@ enum Search {
         let keys = fields.map { normalize($0) }.filter { !$0.isEmpty }
         var total = 0
         for term in terms {
+            let physical = keyboard(term)
             var best = 0
             for key in keys {
                 if key == term { best = max(best, 90) }
                 else if key.hasPrefix(term) { best = max(best, 75) }
                 else if key.contains(term) { best = max(best, 55) }
                 else if chosung(key).contains(term) { best = max(best, 45) }
+                else if physical.count >= 2 && (physical != term || !key.utf8.allSatisfy({ $0 < 128 })) && keyboard(key).contains(physical) {
+                    best = max(best, 32)
+                }
                 else if term.count > 1 && term.allSatisfy({ $0.isASCII && $0.isLetter }) {
                     var rest = term[...]
                     for c in key where rest.first == c { rest = rest.dropFirst() }

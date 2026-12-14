@@ -127,6 +127,7 @@ extension DachsDeck {
         let db = UserDefaults(suiteName:dbName)!
         var options = Preferences.read(db)
         check(options.quiet && !options.singleClick && options.rescue,"startup defaults")
+        options.order = .screen
         options.search = .k
         options.cycle = .off
         options.gap = 12
@@ -137,6 +138,16 @@ extension DachsDeck {
         Shelf.store([],db)
         check(Shelf.load(db).isEmpty,"persistent deletion")
         db.removePersistentDomain(forName:dbName)
+        checkSwitching(check)
+        checkRules(check)
+        checkCommands(check)
+        checkTools(check)
+        checkStage(check)
+        InputChecks.scroll(check)
+        InputChecks.settings(check)
+        MenuShortcuts.check(check)
+        ShortcutChecks.run(check)
+        if CommandLine.arguments.contains("--verify-input-registration") { InputChecks.registration(check) }
         let keys = Hotkeys()
         let failed = keys.install(access: true, prefs: Preferences())
         keys.reset()
@@ -145,7 +156,7 @@ extension DachsDeck {
         exit(0)
     }
     private func render(_ folder: URL, index: Int) {
-        let names = ["Welcome","DachsDeck","Group","Guide","Settings","Worksets","Rescue"]
+        let names = ["Welcome","DachsDeck","Group","Guide","Settings","Worksets","Rescue","QuickSwitch","Swap","Rules","Pair","Shortcuts","Gestures","Scroll","MacKeys","Advanced","Inspector","Ratio","Timeline","Light","Fill","Profile","Overview","Aero","Strip","Single","Icons","List","Grouped","General"]
         DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
             guard let view = self.panel.contentView else { exit(2) }
             view.layoutSubtreeIfNeeded()
@@ -176,6 +187,90 @@ extension DachsDeck {
                 self.model.page = .deck
                 self.model.clearGroup()
                 self.model.filter(.recovery)
+            case 6:
+                let m = self.model
+                m.show(preview:true)
+                m.demoOptions.style = .classic
+                m.choose(m.rows[1])
+                m.cycleKey(1)
+                m.step(2)
+                m.quick?.arrow(kVK_RightArrow,paired:true)
+            case 7: self.model.quick?.toggleSwap()
+            case 8:
+                let m = self.model
+                m.openRules(for:m.rows[1])
+                m.updateRules {
+                    $0.reconnect = true
+                    $0.save(AppRule(id:"demo.Visual Studio Code",name:"Visual Studio Code",tile:.wide,
+                                    displayKey:m.screens[1].key,displayName:m.screens[1].name))
+                    $0.save(AppRule(id:"demo.Finder",name:"Finder",excluded:true))
+                }
+            case 9:
+                let m = self.model
+                m.goBack()
+                m.mark(m.rows[1])
+                m.mark(m.rows[4])
+            case 10:
+                self.model.openSettings()
+                self.model.openCommands()
+            case 11: self.model.inputTab = .gestures
+            case 12:
+                self.model.inputTab = .scroll
+                self.model.changeInputs { $0.scroll.enabled = true }
+            case 13: self.model.inputTab = .mac
+            case 14:
+                self.model.show(preview:true)
+                self.model.page = .advanced
+            case 15:
+                self.model.inspect(self.model.rows[1])
+                self.model.aliasText = "닥스덱 개발"
+                self.model.bookmark(self.model.rows[1],number:1)
+            case 16:
+                let m = self.model
+                m.saveAlias()
+                m.message = ""
+                m.mark(m.rows[1])
+                m.mark(m.rows[5])
+                m.ratio = 70
+            case 17:
+                let m = self.model
+                m.placeGroup()
+                m.clearGroup()
+                m.choose(m.rows[4])
+                m.arrange(.right)
+                m.page = .timeline
+            case 18:
+                self.model.page = .deck
+                self.model.message = ""
+                self.model.demoOptions.theme = .light
+                self.panel.appearance = NSAppearance(named:.aqua)
+            case 19:
+                self.model.demoOptions.suggest = true
+                self.model.arrange(.left)
+                self.model.message = ""
+            case 20:
+                let m = self.model
+                m.filling = nil
+                m.mark(m.rows[1])
+                m.mark(m.rows[4])
+                m.beginSave(profile:true)
+            case 21...27:
+                let m = self.model
+                if index == 21 {
+                    self.panel.appearance = NSAppearance(named:.darkAqua)
+                    m.show(preview:true)
+                    m.demoOptions = DeckOptions()
+                    m.beginSwitch(1,origin:m.rows[0])
+                }
+                let style:SwitchStyle = [.overview,.aero,.strip,.single,.icons,.list,.overview][index-21]
+                m.selectStyle(style)
+                if index == 22 || index == 27 { m.selected = m.rows[0].id }
+                if index == 27 { m.setGrouping(.apps) }
+                self.panel.setContentSize(style.size(in:CGSize(width:1100,height:690),count:m.filtered.count))
+            case 28:
+                self.model.openSettings()
+                self.model.settingsTab = .general
+                self.panel.setContentSize(NSSize(width:RootView.width,height:RootView.height))
             default: exit(0)
             }
             self.render(folder,index:index+1)

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import ApplicationServices
 import Carbon.HIToolbox
 
@@ -8,8 +9,12 @@ extension Display {
         let top = screens.first?.frame.maxY ?? 0
         return screens.enumerated().map { index, s in
             let number = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            return Display(id: number?.uint32Value ?? UInt32(index), name: s.localizedName,
-                           frame: flip(s.frame, top: top), work: flip(s.visibleFrame, top: top))
+            let id = number?.uint32Value ?? UInt32(index)
+            let serial = CGDisplaySerialNumber(id)
+            let identifier = "\(CGDisplayVendorNumber(id))-\(CGDisplayModelNumber(id))-\(serial)"
+            let key = serial == 0 ? nil : Data(SHA256.hash(data:Data(identifier.utf8))).base64EncodedString()
+            return Display(id:id, name:s.localizedName, frame:flip(s.frame,top:top),
+                           work:flip(s.visibleFrame,top:top), hardwareKey:key)
         }
     }
     static func mouseScreen() -> NSScreen? {
@@ -33,6 +38,7 @@ struct WindowItem: Identifiable {
     var main = false
     var bundleID: String? = nil
 
+    var canAutoPlace: Bool { !full && !hidden && !minimized && !remembered && !bounds.isEmpty }
     func screen(_ screens: [Display]) -> Display? { Display.best(for: bounds, in: screens) }
     func lost(_ screens: [Display]) -> Bool { !full && bounds.width > 0 && bounds.height > 0 && screen(screens) == nil }
     func recoverable(_ screens: [Display]) -> Bool { minimized || hidden || lost(screens) || remembered }
@@ -68,6 +74,7 @@ struct AppInfo {
 struct Placement {
     var window: WindowItem
     var target: CGRect
+    var timestamp = Date()
 }
 
 struct ActionReport {
@@ -126,6 +133,19 @@ enum WindowBridge {
         return WindowItem(pid: app.pid, app: app.name, title: title.isEmpty ? fallback : title,
                           bounds: r ?? .zero, icon: app.icon, ax: w, minimized: mini, hidden: app.hidden,
                           full: (a[6] as? Bool) == true, main: (a[7] as? Bool) == true, bundleID: app.bundleID)
+    }
+
+    static func focusedWindow(_ pid:pid_t) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app,0.25)
+        guard let focused = value(app,kAXFocusedWindowAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        return (focused as! AXUIElement)
+    }
+
+    static func focusedItem(_ app:AppInfo, previous:[WindowItem]) -> WindowItem? {
+        guard let node = focusedWindow(app.pid), var row = item(node,app,index:0) else { return nil }
+        if let past = previous.first(where:{ row.same(as:$0) }) { row.id = past.id }
+        return row
     }
 
     static func windows(_ app: AppInfo, old: [WindowItem]) -> [WindowItem] {
@@ -193,6 +213,22 @@ enum WindowBridge {
         return flat.sorted { $0.rank < $1.rank }
     }
 
+    static func canLink(_ node:AXUIElement) -> Bool {
+        guard let state = props(node,[kAXMinimizedAttribute,"AXFullScreen"]),
+              state[0] as? Bool == false, state[1] as? Bool != true else { return false }
+        var pid:pid_t = 0
+        return AXUIElementGetPid(node,&pid) == .success && NSRunningApplication(processIdentifier:pid)?.isHidden == false
+    }
+    static func minimize(_ row:WindowItem, to state:Bool) -> Bool {
+        guard let node = row.ax, (value(node,"AXFullScreen") as? Bool) != true,
+              let before = value(node,kAXMinimizedAttribute) as? Bool, before != state else { return false }
+        return flag(node,kAXMinimizedAttribute,state)
+    }
+    static func requestClose(_ row:WindowItem) -> Bool {
+        guard let node = row.ax, let control = value(node,kAXCloseButtonAttribute),
+              CFGetTypeID(control) == AXUIElementGetTypeID() else { return false }
+        return AXUIElementPerformAction(control as! AXUIElement,kAXPressAction as CFString) == .success
+    }
     static func flag(_ node: AXUIElement, _ attr: String, _ value: Bool) -> Bool {
         AXUIElementSetAttributeValue(node, attr as CFString, value ? kCFBooleanTrue : kCFBooleanFalse) == .success
     }
@@ -234,28 +270,53 @@ enum WindowBridge {
         if !close(actual, target) {
             Thread.sleep(forTimeInterval: 0.12)
             actual = frame(node) ?? actual
+            // Some apps defer resizing while the previous live resize finishes.
+            if !close(actual,target) {
+                resize()
+                move()
+                Thread.sleep(forTimeInterval:0.055)
+                actual = frame(node) ?? actual
+            }
         }
         return actual
     }
-    private static func close(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+    static func close(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
         abs(lhs.minX-rhs.minX)<3 && abs(lhs.minY-rhs.minY)<3 && abs(lhs.width-rhs.width)<3 && abs(lhs.height-rhs.height)<3
     }
-    static func perform(_ actions: [Placement], focusOnly: Bool, screens: [Display]) -> ActionReport {
+    static func perform(_ actions: [Placement], focusOnly: Bool, screens: [Display],
+                        exchange: Bool = false, quiet: Bool = false) -> ActionReport {
         dispatchPrecondition(condition: .notOnQueue(.main))
         var report = ActionReport()
         guard permitted else { report.errors.append("손쉬운 사용 권한을 확인하세요"); return report }
+        if exchange {
+            // Validate both ends before the first write. The preview may have used a cached frame.
+            guard actions.count == 2, actions.allSatisfy({ action in
+                guard let node = action.window.ax, let live = frame(node) else { return false }
+                return close(live,action.window.bounds) && (value(node,"AXFullScreen") as? Bool) != true
+            }) else { report.errors.append("창 상태가 바뀌어 맞바꾸기를 취소했어요"); return report }
+        }
         // Raise the first item last so it ends up focused after a group layout.
         for action in actions.reversed() {
             let row = action.window, label = row.app + " · "
             guard let node = row.ax else { continue }
-            if let error = bringForward(row, delay: !focusOnly) { report.errors.append(label+error); continue }
-            report.activated = true
+            if quiet {
+                guard DispatchQueue.main.sync(execute: { Display.connected == screens }) else {
+                    report.errors.append("모니터 구성이 바뀌어 자동 배치를 중단했어요")
+                    break
+                }
+                guard row.canAutoPlace, let app = NSRunningApplication(processIdentifier:row.pid),
+                      !app.isTerminated, !app.isHidden, (value(node,kAXMinimizedAttribute) as? Bool) != true else { continue }
+            } else {
+                if let error = bringForward(row, delay: !focusOnly) { report.errors.append(label+error); continue }
+                report.activated = true
+            }
             guard !focusOnly else { continue }
             if (value(node, "AXFullScreen") as? Bool) == true {
                 report.errors.append(label+"전체 화면을 먼저 종료하세요")
                 continue
             }
             guard let before = frame(node) else { report.errors.append(label+"위치를 읽을 수 없습니다"); continue }
+            if quiet && !close(before,row.bounds) { continue }
             let target = action.target
             guard !close(before, target) else { continue }
             report.previous.insert(Placement(window: row, target: before), at: 0)
@@ -270,6 +331,15 @@ enum WindowBridge {
                 }
                 report.adjusted += 1
             }
+        }
+        if exchange && (!report.errors.isEmpty || report.adjusted != 0) {
+            // A fixed-size or closed window must not leave the other window stranded.
+            report.previous = report.previous.filter { prior in
+                guard let node = prior.window.ax, let restored = setFrame(node,target:prior.target) else { return true }
+                return !close(restored,prior.target)
+            }
+            let message = report.previous.isEmpty ? "두 창을 맞바꿀 수 없어 배치를 취소했어요" : "일부 창을 복원하지 못했어요 · 패널에서 ⌘Z로 다시 시도하세요"
+            report.errors.insert(message,at:0)
         }
         return report
     }

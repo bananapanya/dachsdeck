@@ -30,7 +30,8 @@ struct LibraryView: View {
                                                 .foregroundStyle(Color.muted).lineLimit(1)
                                         }
                                         Spacer()
-                                        TileIcon(tiles:set.layout.tiles)
+                                        if set.frames != nil { Image(systemName:"display.2") }
+                                        else { TileIcon(tiles:set.layout.tiles) }
                                     }.frame(height:60).padding(.horizontal,13)
                                 }.id(set.id)
                             }
@@ -53,10 +54,10 @@ struct LibraryView: View {
                 }
                 Spacer()
                 if let item = model.chosenSet {
-                    PadButton("배치 미리보기",primary:true,action:model.recall) {
-                        HStack { Text("배치 미리보기"); Image(systemName:"return") }.fontWeight(.semibold)
+                    PadButton(item.frames == nil ? "배치 미리보기" : "작업 공간 열기",primary:true,action:model.recall) {
+                        HStack { Text(item.frames == nil ? "배치 미리보기" : "작업 공간 열기"); Image(systemName:"return") }.fontWeight(.semibold)
                             .padding(.horizontal,19).frame(height:34)
-                    }.disabled(item.resolve(model.rows).contains(where: { $0 == nil }) || model.deleting)
+                    }.disabled((item.launch != true && item.resolve(model.rows).contains(where: { $0 == nil })) || model.deleting || model.busy)
                 }
             }.frame(height:59).padding(.horizontal,22)
         }
@@ -80,12 +81,13 @@ struct LibraryView: View {
                 }
             }
             HStack(spacing:8) {
-                TileIcon(tiles:item.layout.tiles)
-                Text(item.layout.rawValue)
+                if item.frames != nil { Image(systemName:"display.2") }
+                else { TileIcon(tiles:item.layout.tiles) }
+                Text(item.layoutName)
                 Text("·")
-                Text(item.target(model.screens)?.name ?? "현재 모니터로 대체").lineLimit(1)
+                Text(item.frames == nil ? item.target(model.screens)?.name ?? "현재 모니터로 대체" : item.launch == true ? "필요한 앱 실행" : "열린 창만 사용").lineLimit(1)
                 Spacer()
-                Text("간격 \(item.gap) pt")
+                if item.frames == nil { Text("간격 \(item.gap) pt") }
             }.foregroundStyle(Color.muted)
             Color.line.frame(height:1)
             ForEach(item.slots.indices,id:\.self) { i in
@@ -97,8 +99,8 @@ struct LibraryView: View {
                     if let row = current { ItemIcon(row:row,size:32) }
                     else { Image(systemName:"macwindow.badge.plus").frame(width:32).foregroundStyle(Color.warm) }
                     VStack(alignment:.leading,spacing:3) {
-                        Text(slot.app).fontWeight(.semibold).lineLimit(1)
-                        Text(current?.title ?? (candidates.isEmpty ? "앱에서 창을 연 뒤 새로고침하세요" : "연결할 창을 골라 주세요"))
+                        Text(slot.app + (item.frames.map { "  →  " + $0[i].name } ?? "")).fontWeight(.semibold).lineLimit(1)
+                        Text(current.map { model.name($0) } ?? (candidates.isEmpty ? "앱에서 창을 연 뒤 새로고침하세요" : "연결할 창을 골라 주세요"))
                             .lineLimit(1).truncationMode(.middle).font(.system(size:12)).foregroundStyle(current == nil ? Color.warm : Color.muted)
                     }
                     Spacer()
@@ -117,10 +119,10 @@ struct LibraryView: View {
                     .overlay(alignment:.bottom) { Color.line.frame(height:1) }
             }
             Spacer(minLength:0)
-            Label(ready == match.count ? "연결된 창을 미리 본 다음 Return으로 배치하세요." : "창 \(ready)/\(match.count)개 연결됨 · 제목이 달라지면 직접 선택할 수 있습니다.",
+            Label(item.frames != nil ? "저장한 모니터에서 창마다 원래 위치와 크기를 복원합니다." : ready == match.count ? "연결된 창을 미리 본 다음 Return으로 배치하세요." : "창 \(ready)/\(match.count)개 연결됨 · 제목이 달라지면 직접 선택할 수 있습니다.",
                   systemImage:ready == match.count ? "checkmark.circle" : "exclamationmark.circle")
                 .font(.system(size:12)).foregroundStyle(ready == match.count ? Color.accent : Color.warm)
-        }.padding(.horizontal,26).padding(.vertical,21).frame(maxWidth:.infinity).background(Color.white.opacity(0.02))
+        }.padding(.horizontal,26).padding(.vertical,21).frame(maxWidth:.infinity).background(Color.primary.opacity(0.02))
     }
 }
 
@@ -130,14 +132,19 @@ struct NameSetView: View {
         VStack(alignment:.leading,spacing:17) {
             HStack {
                 Image(systemName:"bookmark.fill").foregroundStyle(Color.accent).font(.system(size:18))
-                Text(model.renaming ? "조합 이름 수정" : "새 조합 저장").font(.system(size:21,weight:.bold))
+                Text(model.renaming ? "조합 이름 수정" : model.savingProfile ? "현재 작업 공간 저장" : "새 조합 저장").font(.system(size:21,weight:.bold))
                 Spacer()
                 GlyphButton(name:"xmark",title:"취소",action:model.goBack)
             }
             Text((model.renaming ? model.chosenSet?.slots.map(\.app) ?? [] : model.group.map(\.app)).joined(separator:"   ·   "))
                 .foregroundStyle(Color.muted).lineLimit(1)
+            if model.savingProfile {
+                Text("선택한 창의 현재 위치와 크기를 모니터별로 저장합니다.").foregroundStyle(Color.muted)
+                Toggle("불러올 때 실행 중이지 않은 앱 열기",isOn:$model.launchProfile)
+                Text("문서나 탭은 열지 않습니다. 창이 여러 개면 직접 연결하세요.").foregroundStyle(Color.muted)
+            }
             SearchBar(model:model,naming:true).frame(height:25).padding(13)
-                .background(.white.opacity(0.05),in:RoundedRectangle(cornerRadius:10))
+                .background(.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:10))
                 .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Color.accent.opacity(0.55)))
             Text(model.message.isEmpty ? (model.demo ? "체험 모드에서 만든 조합은 Mac에 저장되지 않습니다." : "이 Mac에서만 기억합니다. 창 제목 원문은 저장하지 않습니다.") : model.message)
                 .foregroundStyle(model.message.isEmpty ? Color.muted : Color.warm)
@@ -148,6 +155,6 @@ struct NameSetView: View {
                     HStack { Text("저장"); Image(systemName:"return") }.fontWeight(.bold).frame(width:102,height:35)
                 }.disabled(model.draftName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             }
-        }.frame(width:450).padding(31).background(.white.opacity(0.035),in:RoundedRectangle(cornerRadius:17))
+        }.frame(width:450).padding(31).background(.primary.opacity(0.035),in:RoundedRectangle(cornerRadius:17))
     }
 }

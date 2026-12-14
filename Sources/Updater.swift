@@ -1,0 +1,229 @@
+import AppKit
+
+// The release pipeline already signs and notarizes both the DMG and the app.
+// Never execute a URL from release metadata or mount an unverified disk image.
+enum UpdatePackage {
+    static let repository = "bananapanya/dachsdeck"
+    static let identity = "com.bananapanya.dachsdeck"
+    static let current = Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "0.0.0"
+    static let developer = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"G7SMGDV27G\""
+    struct Release:Decodable {
+        let tag_name:String
+        let draft:Bool
+        let prerelease:Bool
+        let assets:[Asset]
+        struct Asset:Decodable { let name:String; let size:Int }
+        func newer(than current:String) throws -> String? {
+            guard tag_name.first == "v", !draft, !prerelease else { throw Failure.metadata }
+            let version = String(tag_name.dropFirst())
+            guard UpdatePackage.valid(version) else { throw Failure.metadata }
+            guard version.compare(current,options:.numeric) == .orderedDescending else { return nil }
+            guard assets.contains(where:{ $0.name == "DachsDeck-\(version).dmg" && (1...104_857_600).contains($0.size) }) else {
+                throw Failure.metadata
+            }
+            return version
+        }
+    }
+    enum Failure:LocalizedError {
+        case metadata, signed, mount, location, version
+        var errorDescription:String? {
+            switch self {
+            case .metadata: return "정식 릴리스 정보를 확인할 수 없습니다."
+            case .signed: return "개발자 서명 또는 macOS 검증을 통과하지 못했습니다."
+            case .mount: return "다운로드한 디스크 이미지를 열 수 없습니다."
+            case .location: return "서명된 정식 앱을 쓰기 가능한 응용 프로그램 폴더에서 실행하세요."
+            case .version: return "업데이트 버전 또는 macOS 요구 사항을 확인하세요."
+            }
+        }
+    }
+    static func valid(_ version:String) -> Bool {
+        let parts = version.components(separatedBy:".")
+        return parts.count == 3 && parts.allSatisfy { part in
+            (1...6).contains(part.count) && part.utf8.allSatisfy { (48...57).contains($0) }
+        }
+    }
+    static func run(_ path:String, _ args:[String]) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath:path)
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { return false }
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+    }
+    static func trusted(_ file:URL, image:Bool = false) -> Bool {
+        let requirement = developer + (image ? "" : " and identifier \"\(identity)\"")
+        return run("/usr/bin/codesign",["--verify","--strict","--all-architectures","-R","="+requirement,file.path])
+    }
+    static func validate(_ app:URL, version:String) throws {
+        guard valid(version), version.compare(current,options:.numeric) == .orderedDescending,
+              (try app.resourceValues(forKeys:[.isSymbolicLinkKey])).isSymbolicLink == false,
+              trusted(app), run("/usr/sbin/spctl",["--assess","--type","execute",app.path]) else { throw Failure.signed }
+        let plist = try Data(contentsOf:app.appendingPathComponent("Contents/Info.plist"))
+        let info = try PropertyListSerialization.propertyList(from:plist,format:nil) as? [String:Any]
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        guard info?["CFBundleIdentifier"] as? String == identity,
+              info?["CFBundleShortVersionString"] as? String == version,
+              let minimum = info?["LSMinimumSystemVersion"] as? String,
+              minimum.compare("\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)",options:.numeric) != .orderedDescending else {
+            throw Failure.version
+        }
+    }
+    static func stage(_ download:URL, version:String) throws -> URL {
+        let fm = FileManager.default, app = Bundle.main.bundleURL
+        let apps = fm.urls(for:.applicationDirectory,in:[.localDomainMask,.userDomainMask])
+        guard apps.contains(where:{ $0.standardizedFileURL.path == app.deletingLastPathComponent().standardizedFileURL.path }),
+              fm.isWritableFile(atPath:app.deletingLastPathComponent().path), trusted(app) else { throw Failure.location }
+        return try unpack(download,version:version,near:app)
+    }
+
+    static func unpack(_ download:URL, version:String, near app:URL) throws -> URL {
+        let fm = FileManager.default
+        let folder = try fm.url(for:.itemReplacementDirectory,in:.userDomainMask,appropriateFor:app,create:true)
+        let image = folder.appendingPathComponent("release.dmg")
+        let mount = folder.appendingPathComponent("volume")
+        let staged = folder.appendingPathComponent("DachsDeck.app")
+        var ready = false
+        defer {
+            try? fm.removeItem(at:image)
+            if !ready { try? fm.removeItem(at:staged) }
+            // Never remove a mount point recursively.
+            _ = rmdir(mount.path)
+            if !ready { _ = rmdir(folder.path) }
+        }
+        try fm.moveItem(at:download,to:image)
+        guard trusted(image,image:true),
+              run("/usr/sbin/spctl",["--assess","--type","open","--context","context:primary-signature",image.path]) else {
+            throw Failure.signed
+        }
+        try fm.createDirectory(at:mount,withIntermediateDirectories:false)
+        guard run("/usr/bin/hdiutil",["attach","-readonly","-nobrowse","-noautoopen","-mountpoint",mount.path,image.path]) else {
+            throw Failure.mount
+        }
+        defer { _ = run("/usr/bin/hdiutil",["detach",mount.path]) }
+        let source = mount.appendingPathComponent("DachsDeck.app")
+        guard try source.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink == false else { throw Failure.signed }
+        try fm.copyItem(at:source,to:staged)
+        try validate(staged,version:version)
+        ready = true
+        return staged
+    }
+
+    // Exchange names on the same volume in one operation. Failure keeps the current app intact.
+    static func exchange(_ app:URL, staged:URL, version:String) throws {
+        try validate(staged,version:version)
+        guard trusted(app), renamex_np(app.path,staged.path,UInt32(RENAME_SWAP)) == 0 else { throw Failure.location }
+    }
+}
+
+final class DeckUpdater:ObservableObject {
+    @Published var status = "현재 버전 " + UpdatePackage.current
+    @Published var checking = false
+    @Published var available:String?
+    @Published var staged = false
+    private var pending:(URL,String)?
+    private var timer:Timer?
+    private var automatic = false
+    private var generation = UUID()
+    private let network = URLSession(configuration:.ephemeral)
+
+    func schedule(_ enabled:Bool) {
+        guard enabled != automatic else { return }
+        automatic = enabled
+        timer?.invalidate()
+        if !enabled { cancel(); return }
+        let now = Date()
+        let last = UserDefaults.standard.object(forKey:"lastUpdateCheck") as? Date ?? .distantPast
+        if now.timeIntervalSince(last) >= 86_400 || last > now { check() }
+        let first = last > now || now.timeIntervalSince(last) >= 86_400 ? now : last
+        timer = Timer(fire:first.addingTimeInterval(86_400),interval:86_400,repeats:true) { [weak self] _ in self?.check() }
+        if let timer { RunLoop.main.add(timer,forMode:.common) }
+    }
+    func cancel() {
+        generation = UUID()
+        if let (url,_) = pending { discard(url) }
+        checking = false
+        pending = nil
+        staged = false
+        available = nil
+        status = "현재 버전 " + UpdatePackage.current
+    }
+    private func discard(_ url:URL) {
+        try? FileManager.default.removeItem(at:url)
+        _ = rmdir(url.deletingLastPathComponent().path)
+    }
+    func check() {
+        guard !checking, !staged else { return }
+        checking = true
+        available = nil
+        status = "새 버전 확인 중…"
+        let token = generation
+        if automatic { UserDefaults.standard.set(Date(),forKey:"lastUpdateCheck") }
+        let endpoint = URL(string:"https://api.github.com/repos/\(UpdatePackage.repository)/releases/latest")!
+        network.dataTask(with:endpoint) { data,response,error in
+            let result = Result<String?,Error> {
+                if let error { throw error }
+                guard (response as? HTTPURLResponse)?.statusCode == 200, let data else { throw UpdatePackage.Failure.metadata }
+                return try JSONDecoder().decode(UpdatePackage.Release.self,from:data).newer(than:UpdatePackage.current)
+            }
+            DispatchQueue.main.async {
+                guard self.generation == token else { return }
+                self.checking = false
+                switch result {
+                case .success(let version?):
+                    self.available = version
+                    self.status = "새 버전 \(version)이 있습니다."
+                    if self.automatic { self.prepare(version) }
+                case .success(nil): self.status = "최신 버전을 사용하고 있어요."
+                case .failure(let error): self.status = error.localizedDescription
+                }
+            }
+        }.resume()
+    }
+    func prepare(_ version:String) {
+        guard !checking, !staged, version == available, UpdatePackage.valid(version) else { return }
+        let token = generation
+        checking = true
+        status = "v\(version) 다운로드 및 검증 중…"
+        let url = URL(string:"https://github.com/\(UpdatePackage.repository)/releases/download/v\(version)/DachsDeck-\(version).dmg")!
+        network.downloadTask(with:url) { file,response,error in
+            let result = Result<URL,Error> {
+                if let error { throw error }
+                guard (response as? HTTPURLResponse)?.statusCode == 200, let file,
+                      let size = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize, size <= 104_857_600 else {
+                    throw UpdatePackage.Failure.metadata
+                }
+                return try UpdatePackage.stage(file,version:version)
+            }
+            DispatchQueue.main.async {
+                guard self.generation == token else {
+                    if case .success(let url) = result { self.discard(url) }
+                    return
+                }
+                self.checking = false
+                switch result {
+                case .failure(let error): self.status = error.localizedDescription
+                case .success(let app):
+                    self.pending = (app,version)
+                    self.staged = true
+                    self.available = nil
+                    self.status = "검증 완료 · 종료 시 \(version) 설치 예정"
+                }
+            }
+        }.resume()
+    }
+    func installOnQuit() {
+        guard let (url,version) = pending else { return }
+        let app = Bundle.main.bundleURL
+        do {
+            try UpdatePackage.exchange(app,staged:url,version:version)
+            try? FileManager.default.trashItem(at:url,resultingItemURL:nil)
+            _ = rmdir(url.deletingLastPathComponent().path)
+        } catch {
+            discard(url)
+            UserDefaults.standard.set(error.localizedDescription,forKey:"lastUpdateError")
+        }
+    }
+}

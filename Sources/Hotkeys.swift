@@ -6,9 +6,15 @@ final class Hotkeys {
     private var handler: EventHandlerRef?
     private var refs: [EventHotKeyRef] = []
     var callback: (Int) -> Void = { _ in }
+    var released: (KeyChord) -> Void = { _ in }
+    private(set) var custom = [Int:DeckCommand]()
+    private(set) var registered = [Int:KeyChord]()
+    private var pressed = Set<Int>()
 
     init() {
-        var kind = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        var kinds = [kEventHotKeyPressed,kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32($0))
+        }
         InstallEventHandler(GetApplicationEventTarget(), { _, event, ptr in
             guard let event, let ptr else { return OSStatus(eventNotHandledErr) }
             var id = EventHotKeyID()
@@ -16,30 +22,52 @@ final class Hotkeys {
                                            EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
             guard status == noErr, id.signature == Hotkeys.signature else { return OSStatus(eventNotHandledErr) }
             let hotkeys = Unmanaged<Hotkeys>.fromOpaque(ptr).takeUnretainedValue()
-            hotkeys.callback(Int(id.id))
+            hotkeys.receive(Int(id.id),down:GetEventKind(event) == UInt32(kEventHotKeyPressed))
             return noErr
-        }, 1, &kind, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        }, 2, &kinds, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    }
+    func receive(_ id:Int, down:Bool) {
+        guard custom[id] != nil, let key = registered[id] else {
+            if down && (1...4).contains(id) { callback(id) }
+            return
+        }
+        if down {
+            if pressed.insert(id).inserted { callback(id) }
+        } else if pressed.remove(id) != nil { released(key) }
     }
     func reset() {
         for ref in refs { UnregisterEventHotKey(ref) }
         refs.removeAll()
+        custom.removeAll()
+        registered.removeAll()
+        pressed.removeAll()
     }
-    func install(access: Bool, prefs: Preferences) -> [String] {
+    func install(access: Bool, prefs: Preferences, library:[Workset] = []) -> [String] {
         reset()
         var failed = [String]()
         func register(_ id: Int,_ name: String,_ code: Int,_ flags: Int) {
+            let key = KeyChord(code,flags)
+            guard !registered.values.contains(key) else { failed.append(name); return }
             let token = EventHotKeyID(signature: Self.signature, id: UInt32(id))
             var ref: EventHotKeyRef?
             let status = RegisterEventHotKey(UInt32(code), UInt32(flags), token, GetApplicationEventTarget(), 0, &ref)
-            if status == noErr, let ref { refs.append(ref) }
+            if status == noErr, let ref { refs.append(ref); registered[id] = key }
             else { failed.append(name) }
         }
         if prefs.search != .off { register(1,prefs.search.rawValue,prefs.search.code,prefs.search.flags) }
-        if access && prefs.cycle != .off {
+        if access && prefs.cycle != .off && prefs.cycle != .command {
             register(2,prefs.cycle.rawValue,kVK_Tab,prefs.cycle.flags)
             register(3,"⇧" + prefs.cycle.rawValue,kVK_Tab,prefs.cycle.flags | shiftKey)
         }
         if access && prefs.rescue { register(4,"⌃⌥R",kVK_ANSI_R,controlKey | optionKey) }
+        if access, let map = prefs.commands, map.enabled {
+            for (index,command) in ([DeckCommand.gesture] + DeckCommand.all(library)).enumerated() {
+                guard let key = map.keys[command], key.valid else { continue }
+                let id = 100 + index
+                register(id,key.label,key.code,key.modifiers)
+                if registered[id] != nil { custom[id] = command }
+            }
+        }
         return failed
     }
     deinit {
@@ -54,6 +82,17 @@ extension DeckModel {
         let k = Int(e.keyCode)
         let modifiers = e.modifierFlags
         let cmd = modifiers.contains(.command), shift = modifiers.contains(.shift)
+        if page == .commands && recording != nil {
+            if k == kVK_Escape { goBack() }
+            else if !e.isARepeat { record(KeyChord(e)) }
+            return true
+        }
+        if hold && cmd && switchCycle == .command {
+            if k == kVK_Tab { cycleKey(shift ? -1 : 1); return true }
+            if k == kVK_Escape { goBack(); return true }
+            if k == kVK_ANSI_Q { return true }
+            if switchKey(k,shift:shift,repeated:e.isARepeat) { return true }
+        }
         if cmd && k == kVK_ANSI_Q { NSApp.terminate(nil); return true }
         if composing && !cmd { return false }
         if k == kVK_Escape { goBack(); return true }
@@ -73,12 +112,27 @@ extension DeckModel {
             if cmd && k == kVK_ANSI_B { goBack(); return true }
         }
         if cmd && k == kVK_ANSI_Comma {
-            if page == .settings { goBack() } else { openSettings() }
+            if page == .commands || page == .rules || page == .settings || page == .advanced { goBack() } else { openSettings() }
             return true
         }
         guard page == .deck else { return false }
-        if k == kVK_Tab { step(shift ? -1 : 1); return true }
-        if hold && k == kVK_Space { hold = false; focus(); return true }
+        if quick?.waiting == true { hold = false }
+        if !cmd && modifiers.contains(.option), let index = KeyChord.numbers.firstIndex(of:k) {
+            if !e.isARepeat { executeDirect(.favorite(index+1)) }
+            return true
+        }
+        if cmd && shift {
+            let directions:[Int:Compass] = [kVK_LeftArrow:.left,kVK_RightArrow:.right,kVK_UpArrow:.up,kVK_DownArrow:.down]
+            if let direction = directions[k] { executeDirect(.neighbor(direction)); return true }
+        }
+        if k == kVK_Tab {
+            let delta = shift ? -1 : 1
+            let matches = prefs.cycle != .off && prefs.cycle != .command && modifiers.contains(.control) == (prefs.cycle == .extra)
+            if modifiers.contains(.option) && !cmd && (demo || matches) { cycleKey(delta) }
+            else { step(delta) }
+            return true
+        }
+        if hold && !cmd && switchKey(k,shift:shift,repeated:e.isARepeat) { return true }
         if cmd {
             hold = false
             switch k {
@@ -89,8 +143,14 @@ extension DeckModel {
             case kVK_ANSI_0: filter(.all)
             case kVK_ANSI_1: filter(.recovery)
             case kVK_ANSI_2: filter(.same)
+            case kVK_ANSI_X where shift: swapGroup()
             case kVK_ANSI_Z: undo()
+            case kVK_ANSI_F: executeDirect(.concentrate)
+            case kVK_ANSI_E: executeDirect(.zoom)
+            case kVK_ANSI_I: if let row = current { inspect(row) }
+            case kVK_ANSI_Y: page = .timeline
             case kVK_ANSI_R: refresh()
+            case kVK_ANSI_O: nextOrder()
             case kVK_ANSI_S: beginSave()
             case kVK_ANSI_B: openLibrary()
             case kVK_Return, kVK_ANSI_KeypadEnter: if let row = current, !multiple { bringHere(row) }

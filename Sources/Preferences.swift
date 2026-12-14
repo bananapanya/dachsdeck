@@ -15,17 +15,27 @@ enum SearchKey: String, CaseIterable, Codable {
     var flags: Int { self == .shiftSpace ? controlKey | shiftKey : controlKey | optionKey }
 }
 enum CycleKey: String, CaseIterable, Codable {
-    case option = "⌥ Tab", extra = "⌃⌥ Tab", off = "사용 안 함"
-    var flags: Int { self == .extra ? controlKey | optionKey : optionKey }
+    case option = "⌥ Tab", command = "⌘ Tab", extra = "⌃⌥ Tab", off = "사용 안 함"
+    var flags: Int { self == .command ? cmdKey : self == .extra ? controlKey | optionKey : optionKey }
+    var releaseFlag: NSEvent.ModifierFlags { self == .command ? .command : .option }
+    var symbol: String { self == .command ? "command" : "option" }
 }
 
 struct Preferences: Equatable, Codable {
     var search: SearchKey = .space
     var cycle: CycleKey = .option
     var rescue = true
+    var shortcutGuide: Bool? // Missing in older preferences and their input backups.
+    var guideEnabled: Bool { shortcutGuide ?? true }
     var quiet = true
     var singleClick = false
     var gap = 0
+    var options: DeckOptions?
+    var commands: CommandMap?
+    var scroll: ScrollSettings?
+    var inputBackup: InputSettings?
+    var rules: WindowRules?
+    var order: WindowOrder? // Older preferences decode without a sort choice.
     static let key = "preferences.v2"
     static func read(_ db: UserDefaults) -> Self {
         if let data = db.data(forKey:key), var value = try? JSONDecoder().decode(Self.self,from:data) {
@@ -89,16 +99,29 @@ extension DeckModel {
     }
     func openSettings() {
         hold = false
+        message = ""
+        settingsTab = .switcher
+        if !testing && !demo { captureAllowed = CGPreflightScreenCaptureAccess() }
         settingsReturn = page
         readLogin()
         page = .settings
     }
     func setPreference<T>(_ field: WritableKeyPath<Preferences,T>, _ value: T) {
         let old = prefs
-        prefs[keyPath:field] = value
+        var next = old
+        next[keyPath:field] = value
+        if let (key,owner) = next.inputs.basicCollision, old.inputs.basicCollision?.0 != key {
+            feedback("\(key.label) · ‘\(owner.title(library))’의 연결을 먼저 해제하세요.")
+            return
+        }
+        prefs = next
+        if old.inputs != prefs.inputs { prefs.inputBackup = old.inputs }
         if old.gap != prefs.gap { gap = CGFloat(prefs.gap) }
         if !testing { prefs.write(.standard) }
-        if old.search != prefs.search || old.cycle != prefs.cycle || old.rescue != prefs.rescue { syncHotkeys() }
+        if old.options != prefs.options { appearanceChanged() }
+        if old.search != prefs.search || old.cycle != prefs.cycle || old.rescue != prefs.rescue ||
+            old.guideEnabled != prefs.guideEnabled || old.commands != prefs.commands { syncHotkeys() }
+        else if old.scroll != prefs.scroll { syncScroll() }
     }
 }
 
@@ -112,60 +135,32 @@ struct SettingsView: View {
             HStack(spacing:10) {
                 GlyphButton(name:"chevron.left",title:"돌아가기",action:model.goBack)
                 Text("설정").font(.system(size:21,weight:.bold))
+                Picker("설정",selection:$model.settingsTab) {
+                    ForEach(SettingsTab.allCases,id:\.self) { tab in Text(tab.rawValue).tag(tab) }
+                }.pickerStyle(.segmented).labelsHidden().frame(width:180)
                 Spacer()
-                BannerIcon(size:40)
-                Text("DachsDeck").font(.system(size:16,weight:.semibold,design:.rounded))
+                PadButton("단축키와 제스처",solid:true,action:model.openCommands) {
+                    Label("단축키와 제스처",systemImage:"hand.draw").padding(.horizontal,12).frame(height:30)
+                }
+                PadButton("창 규칙",solid:true,action:{ model.openRules() }) {
+                    Label("창 규칙",systemImage:"slider.horizontal.3").padding(.horizontal,12).frame(height:30)
+                }
+                PadButton("추가 설정",solid:true,action:{ model.page = .advanced }) {
+                    Label("추가 설정",systemImage:"switch.2").padding(.horizontal,12).frame(height:30)
+                }
+            }.frame(height:40)
+            if model.settingsTab == .switcher {
+                SwitchSettings(model:model).padding(.vertical,10)
+            } else {
+                general.disabled(model.demo)
             }
-            HStack(alignment:.top,spacing:32) {
-                VStack(alignment:.leading,spacing:0) {
-                    heading("power","실행 방식")
-                    row("로그인할 때 자동 실행",model.login.explanation) {
-                        Toggle("자동 실행",isOn:Binding(get:{ model.login.requested },set:model.updateLogin))
-                            .labelsHidden().toggleStyle(.switch).disabled(model.loginBusy)
-                    }
-                    row("메뉴 막대에서 조용히 시작","권한 설정을 마치면 패널을 띄우지 않아요.") {
-                        Toggle("조용히 시작",isOn:bind(\.quiet)).labelsHidden().toggleStyle(.switch)
-                    }
-                    PadButton("macOS 로그인 항목 열기",active:model.login == .approval,solid:true,action:model.openLoginSettings) {
-                        Label("로그인 항목 열기",systemImage:"arrow.up.right.square").font(.system(size:12,weight:.medium))
-                            .padding(.horizontal,10).frame(height:30)
-                    }.padding(.top,13)
-                    if !model.loginError.isEmpty {
-                        Text(model.loginError).font(.system(size:12)).lineLimit(2).foregroundStyle(Color.warm).padding(.top,8)
-                    }
-                    Spacer()
-                    Text("패널을 닫아도 메뉴 막대에서 계속 실행됩니다. 완전히 종료하려면 메뉴 막대 아이콘을 우클릭해 ‘DachsDeck 종료’를 선택하세요.")
-                        .foregroundStyle(Color.muted).font(.system(size:12.5)).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
-                }
-                Color.line.frame(width:1)
-                VStack(alignment:.leading,spacing:0) {
-                    heading("keyboard","단축키와 배치")
-                    row("검색 패널","창 찾기와 배치 열기") {
-                        Picker("검색 패널",selection:bind(\.search)) {
-                            ForEach(SearchKey.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                        }.labelsHidden().frame(width:130)
-                    }
-                    row("창 전환","⇧ 키를 더하면 역순") {
-                        Picker("창 전환",selection:bind(\.cycle)) {
-                            ForEach(CycleKey.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                        }.labelsHidden().frame(width:130)
-                    }
-                    row("다시 찾기 바로 열기","⌃⌥R로 숨은 창만 모아 보기") {
-                        Toggle("다시 찾기",isOn:bind(\.rescue)).labelsHidden().toggleStyle(.switch)
-                    }
-                    row("한 번 클릭으로 전환","여러 창 선택은 ⊕ 버튼으로") {
-                        Toggle("한 번 클릭",isOn:bind(\.singleClick)).labelsHidden().toggleStyle(.switch)
-                    }
-                    row("창 사이 간격","새 배치에 적용") {
-                        Picker("창 간격",selection:bind(\.gap)) {
-                            ForEach([0,4,8,12,16],id:\.self) { Text($0 == 0 ? "없음" : "\($0) pt").tag($0) }
-                        }.labelsHidden().frame(width:100)
-                    }
-                }
-            }.padding(.vertical,18)
             Color.line.frame(height:1)
             HStack {
-                if !model.failedKeys.isEmpty {
+                if !model.message.isEmpty {
+                    Text(model.message).lineLimit(2).foregroundStyle(Color.warm)
+                } else if model.demo {
+                    Text("체험 모드 · 변경 사항은 저장되지 않음").foregroundStyle(Color.muted)
+                } else if !model.failedKeys.isEmpty {
                     Text("단축키 충돌  " + model.failedKeys.joined(separator:"  ")).lineLimit(1).foregroundStyle(Color.warm)
                     PadButton("다시 등록",solid:true,action:model.syncHotkeys) { Text("다시 등록").padding(.horizontal,10).frame(height:30) }
                 } else {
@@ -173,15 +168,59 @@ struct SettingsView: View {
                     Text(model.access ? "손쉬운 사용 허용됨" : "창 전환과 다시 찾기에는 손쉬운 사용 권한이 필요해요").foregroundStyle(Color.muted)
                 }
                 Spacer()
-                if !model.access {
+                if !model.access && !model.demo {
                     PadButton("권한 설정",solid:true,action:model.request) { Text("권한 설정").padding(.horizontal,12).frame(height:32) }
                 }
                 PadButton("완료",primary:true,action:model.goBack) { Text("완료").fontWeight(.semibold).frame(width:82,height:32) }
             }.padding(.top,16)
         }.padding(.horizontal,30).padding(.vertical,22)
     }
+    private var general: some View {
+        HStack(alignment:.top,spacing:32) {
+            VStack(alignment:.leading,spacing:0) {
+                heading("power","실행 방식")
+                row("로그인할 때 자동 실행",model.login.explanation) {
+                    Toggle("자동 실행",isOn:Binding(get:{ model.login.requested },set:model.updateLogin))
+                        .labelsHidden().toggleStyle(.switch).disabled(model.loginBusy)
+                }
+                row("메뉴 막대에서 시작","실행할 때 패널 숨기기") {
+                    Toggle("조용히 시작",isOn:bind(\.quiet)).labelsHidden().toggleStyle(.switch)
+                }
+                PadButton("macOS 로그인 항목 열기",active:model.login == .approval,solid:true,action:model.openLoginSettings) {
+                    Label("로그인 항목 열기",systemImage:"arrow.up.right.square").font(.system(size:12,weight:.medium))
+                        .padding(.horizontal,10).frame(height:30)
+                }.padding(.top,13)
+                if !model.loginError.isEmpty {
+                    Text(model.loginError).font(.system(size:12)).lineLimit(2).foregroundStyle(Color.warm).padding(.top,8)
+                }
+                Spacer()
+                Text("종료하려면 메뉴 막대 아이콘을 우클릭하세요.")
+                    .foregroundStyle(Color.muted).font(.system(size:12.5)).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
+            }
+            Color.line.frame(width:1)
+            VStack(alignment:.leading,spacing:0) {
+                heading("keyboard","단축키와 배치")
+                row("검색 패널","창 찾기와 배치 열기") {
+                    Picker("검색 패널",selection:bind(\.search)) {
+                        ForEach(SearchKey.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden().frame(width:130)
+                }
+                row("다시 찾기 바로 열기","⌃⌥R로 숨은 창만 모아 보기") {
+                    Toggle("다시 찾기",isOn:bind(\.rescue)).labelsHidden().toggleStyle(.switch)
+                }
+                row("한 번 클릭으로 전환","여러 창 선택은 ⊕ 버튼으로") {
+                    Toggle("한 번 클릭",isOn:bind(\.singleClick)).labelsHidden().toggleStyle(.switch)
+                }
+                row("창 사이 간격","새 배치에 적용") {
+                    Picker("창 간격",selection:bind(\.gap)) {
+                        ForEach([0,4,8,12,16],id:\.self) { Text($0 == 0 ? "없음" : "\($0) pt").tag($0) }
+                    }.labelsHidden().frame(width:100)
+                }
+            }
+        }.padding(.vertical,18)
+    }
     func heading(_ symbol: String,_ name: String) -> some View {
-        Label(name,systemImage:symbol).font(.system(size:15,weight:.semibold)).foregroundStyle(Color.white).padding(.bottom,6)
+        Label(name,systemImage:symbol).font(.system(size:15,weight:.semibold)).foregroundStyle(Color.primary).padding(.bottom,6)
     }
     func row<Content: View>(_ title: String,_ subtitle: String,@ViewBuilder _ control: () -> Content) -> some View {
         VStack(spacing:0) {

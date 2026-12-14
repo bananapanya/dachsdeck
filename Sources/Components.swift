@@ -6,14 +6,21 @@ extension Color {
         self.init(.sRGB, red: Double(hex >> 16 & 255)/255, green: Double(hex >> 8 & 255)/255,
                   blue: Double(hex & 255)/255, opacity: 1)
     }
-    static let accent = Color(hex: 0x86C2FF)
+    static func themed(_ day:Int,_ night:Int) -> Color {
+        Color(nsColor:NSColor(name:nil,dynamicProvider:{ appearance in
+            let value = appearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua ? night : day
+            return NSColor(srgbRed:CGFloat(value >> 16 & 255)/255,green:CGFloat(value >> 8 & 255)/255,
+                           blue:CGFloat(value & 255)/255,alpha:1)
+        }))
+    }
+    static let accent = themed(0x005AB7,0x86C2FF)
     static let ink = Color.white
     static let primaryButton = Color(hex:0x096ED7)
-    static let paper = Color(hex: 0x232325)
-    static let muted = Color(hex: 0xB2B2B8)
-    static let faint = Color(hex: 0x909096)
-    static let line = Color.white.opacity(0.105)
-    static let warm = Color(hex: 0xFFBD78)
+    static let paper = themed(0xF8F9FB,0x232325)
+    static let muted = themed(0x474B53,0xB2B2B8)
+    static let faint = themed(0x646873,0x909096)
+    static let line = Color.primary.opacity(0.12)
+    static let warm = themed(0x9D4800,0xFFBD78)
 }
 
 struct PadButton<Content: View>: View {
@@ -37,12 +44,12 @@ struct PadButton<Content: View>: View {
     var body: some View {
         Button(action: perform) {
             content()
-                .foregroundStyle(primary ? Color.ink : active ? Color.accent : over ? .white : Color.muted)
+                .foregroundStyle(primary ? Color.ink : active ? Color.accent : over ? .primary : Color.muted)
                 .background {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(primary ? Color.primaryButton.opacity(over ? 0.84 : 1)
-                              : active ? Color.white.opacity(0.11)
-                              : Color.white.opacity(over ? 0.11 : solid ? 0.055 : 0.001))
+                              : active ? Color.primary.opacity(0.11)
+                              : Color.primary.opacity(over ? 0.11 : solid ? 0.055 : 0.001))
                 }.contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusable(false)
@@ -56,10 +63,12 @@ struct GlyphButton: View {
     var title: String
     var size: CGFloat = 28
     var enabled = true
+    var emphasized = false
     var action: () -> Void
     var body: some View {
         PadButton(title, action: action) {
             Image(systemName: name).font(.system(size: 14, weight: .medium)).frame(width: size, height: size)
+                .foregroundStyle(emphasized ? Color.white : Color.muted)
         }.disabled(!enabled)
     }
 }
@@ -92,7 +101,7 @@ struct KeyCap: View {
     var body: some View {
         Text(text).font(.system(size: 11, weight: .medium, design: .rounded))
             .foregroundStyle(Color.muted).padding(.horizontal,5).frame(minWidth: 20, minHeight: 20)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.line))
     }
 }
@@ -146,9 +155,14 @@ struct DesktopPreview: View {
     func projected(_ row: WindowItem, _ i: Int, _ screen: Display, _ size: CGSize) -> CGRect {
         let area = screen.work
         let tile = model.multiple ? (i < model.groupLayout.tiles.count ? model.groupLayout.tiles[i] : .fill) : hover
-        let now = row.bounds.isEmpty ? model.defaultRect(screen) : row.bounds
+        let now = row.bounds.isEmpty ? screen.defaultRect : row.bounds
         let rect: CGRect
-        if let tile { rect = tile.frame(in: area, current: now, gap: model.gap) }
+        if let move = model.switchMoves.first(where: { $0.window.id == row.id }) { rect = move.target }
+        else if let fill = model.filling {
+            rect = row.id == fill.anchor.id ? fill.anchor.bounds : fill.other.frame(in:area,current:now,gap:fill.gap)
+        }
+        else if model.multiple, let move = model.groupMoves.first(where:{ $0.window.id == row.id }) { rect = move.target }
+        else if let tile { rect = tile.frame(in: area, current: now, gap: model.gap) }
         else if row.screen(model.screens)?.id != screen.id { rect = screen.transfer(now, from: row.screen(model.screens)) }
         else { rect = now }
         let x = (rect.minX-area.minX)/area.width
@@ -177,7 +191,8 @@ struct DesktopPreview: View {
                             VStack(spacing:3) {
                                 ItemIcon(row:row,size:size)
                                 if r.width > 100 && r.height > 78 {
-                                    Text(row.app).lineLimit(1).font(.system(size:10,weight:.medium))
+                                    Text(model.quick?.paired == true && model.current?.pid == model.originWindow?.pid ? row.title : row.app)
+                                        .lineLimit(1).truncationMode(.middle).font(.system(size:10,weight:.medium))
                                         .foregroundStyle(.white.opacity(0.85)).padding(.horizontal,6)
                                 }
                             }.offset(y:3)
@@ -227,15 +242,20 @@ struct SearchBar: NSViewRepresentable {
         f.isBordered = false
         f.drawsBackground = false
         f.font = .systemFont(ofSize: 16, weight: .regular)
-        f.textColor = .white
+        f.textColor = .labelColor
         f.usesSingleLineMode = true
         f.cell?.isScrollable = true
         f.cell?.wraps = false
         f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        f.placeholderAttributedString = NSAttributedString(string: naming ? "예) 개발, 문서 비교, 회의 준비" : "앱 이름 또는 창 제목 검색", attributes: [.font:NSFont.systemFont(ofSize:16), .foregroundColor:NSColor(white:0.65,alpha:1)])
+        f.placeholderAttributedString = NSAttributedString(string: naming ? "예) 개발, 문서 비교, 회의 준비" : "앱 이름, 창 제목, 별명 검색", attributes: [.font:NSFont.systemFont(ofSize:16), .foregroundColor:NSColor.secondaryLabelColor])
         f.delegate = context.coordinator
         f.setAccessibilityLabel(naming ? "조합 이름" : "창 검색")
-        DispatchQueue.main.async { f.window?.makeFirstResponder(f) }
+        if model.testing {
+            f.isEditable = false
+            f.isSelectable = false
+        } else {
+            DispatchQueue.main.async { f.window?.makeFirstResponder(f) }
+        }
         return f
     }
     func updateNSView(_ field: FindField, context: Context) {
