@@ -154,6 +154,16 @@ extension DachsDeck {
         check(status.item(withTitle:"파일")?.submenu?.items.count == 2 &&
               status.item(withTitle:"설정…")?.keyEquivalent == "," &&
               status.items.last?.keyEquivalent == "q","status menu files and native shortcuts")
+        let about = status.indexOfItem(withTitle:"DachsDeck에 관하여")
+        check(about >= 0 && status.item(at:about+1)?.title == "업데이트 확인…" &&
+              status.item(withTitle:"도움말")?.submenu?.items.map(\.title) ==
+              ["DachsDeck 사용법","웹사이트","GitHub","","문제 신고 및 기능 제안","후원하기","","예시 창으로 연습"],"about, update check and help links")
+        let updates = DeckUpdater()
+        let idle = updates.badge == nil
+        updates.available = "99.0.0"
+        let found = updates.badge == "새 버전 99.0.0" && updates.pendingVersion == "99.0.0"
+        updates.checking = true
+        check(idle && found && updates.badge == "다운로드 중","new version badge follows known version only")
         checkSwitching(check)
         checkRules(check)
         checkCommands(check)

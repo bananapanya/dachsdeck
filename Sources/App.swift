@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Combine
 import Carbon.HIToolbox
 
 final class DeckPanel: NSPanel {
@@ -67,6 +68,8 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let linkedResize = LinkedResize()
     private var gestureKey: Int?
     private var item: NSStatusItem!
+    private var updateDot: NSView?
+    private var updateWatch: AnyCancellable?
     private var eventMonitor: Any?
     private var clickMonitor: Any?
     private var timer: Timer?
@@ -108,6 +111,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model.updater.lastFailure = "지난 업데이트 실패 · " + error
             UserDefaults.standard.removeObject(forKey:"lastUpdateError")
         }
+        model.updater.probe()
         model.appearanceChanged()
         outline.observe(model)
         linkedResize.start(model)
@@ -119,6 +123,8 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.sendAction(on:[.leftMouseUp,.rightMouseUp])
             button.toolTip = "DachsDeck · \(model.prefs.searchHint) · 우클릭으로 메뉴 열기"
         }
+        updateWatch = model.updater.$available.combineLatest(model.updater.$staged).receive(on:RunLoop.main)
+            .sink { [weak self] available,staged in self?.markUpdate(available != nil || staged) }
         model.panelVisible = { [weak self] in self?.panel.isVisible == true }
         model.close = { [weak self] in self?.hide() }
         model.focus = { [weak self] in DispatchQueue.main.async { self?.panel.focusSearch() } }
@@ -335,6 +341,14 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             menu.addItem(withTitle:title,action:nil,keyEquivalent:"").submenu = group
             return group
         }
+        func link(_ title:String,_ url:URL,in parent:NSMenu) {
+            line(title,#selector(openLink(_:)),in:parent).representedObject = url
+        }
+        if let version = model.updater.pendingVersion {
+            let notice = line(model.updater.staged ? "DachsDeck \(version) 설치 준비됨" : "새 버전 \(version)",#selector(updateSettings))
+            notice.image = NSImage(systemSymbolName:"arrow.down.circle",accessibilityDescription:nil)
+            menu.addItem(.separator())
+        }
         let search = model.prefs.search
         let searchKey:[SearchKey:String] = [.space:" ",.shiftSpace:" ",.d:"d",.k:"k"]
         let showKey = !model.paused && !model.failedKeys.contains(search.rawValue)
@@ -365,8 +379,15 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(.separator())
         let help = submenu("도움말")
         line("DachsDeck 사용법",#selector(guide),in:help)
+        link("웹사이트",ProjectLink.website,in:help)
+        link("GitHub",ProjectLink.repository,in:help)
+        help.addItem(.separator())
+        link("문제 신고 및 기능 제안",ProjectLink.issues,in:help)
+        link("후원하기",ProjectLink.sponsor,in:help)
+        help.addItem(.separator())
         line("예시 창으로 연습",#selector(explore),in:help)
-        line("DachsDeck 정보 및 업데이트…",#selector(about))
+        line("DachsDeck에 관하여",#selector(about))
+        line("업데이트 확인…",#selector(checkUpdates))
         menu.addItem(.separator())
         line("DachsDeck 종료",#selector(quit),"q")
         return menu
@@ -381,7 +402,27 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         show()
         model.selectSettings(section)
     }
-    @objc private func about() { showSettings(.files) }
+    @objc private func about() { AboutPanel.show() }
+    @objc private func checkUpdates() {
+        guard !model.busy else { return }
+        show()
+        model.checkUpdates()
+    }
+    @objc private func updateSettings() { showSettings(.files) }
+    @objc private func openLink(_ sender:NSMenuItem) {
+        if let url = sender.representedObject as? URL { NSWorkspace.shared.open(url) }
+    }
+    private func markUpdate(_ known:Bool) {
+        guard let button = item.button, known != (updateDot != nil) else { return }
+        if !known { updateDot?.removeFromSuperview(); updateDot = nil; return }
+        let dot = UpdateDot()
+        dot.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(dot)
+        NSLayoutConstraint.activate([dot.widthAnchor.constraint(equalToConstant:6),dot.heightAnchor.constraint(equalToConstant:6),
+                                     dot.topAnchor.constraint(equalTo:button.topAnchor,constant:3),
+                                     dot.trailingAnchor.constraint(equalTo:button.trailingAnchor,constant:-2)])
+        updateDot = dot
+    }
     @objc private func importFile() { settingsFile(importing:true) }
     @objc private func exportFile() { settingsFile(importing:false) }
     private func settingsFile(importing:Bool) {
@@ -574,5 +615,17 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if let monitor = eventMonitor { NSEvent.removeMonitor(monitor) }
         if let monitor = clickMonitor { NSEvent.removeMonitor(monitor) }
+    }
+}
+
+// Colored mark on the template status item icon. Redrawn when the menu bar appearance changes.
+private final class UpdateDot: NSView {
+    override init(frame: NSRect) { super.init(frame:frame); wantsLayer = true }
+    required init?(coder: NSCoder) { nil }
+    override var wantsUpdateLayer: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func updateLayer() {
+        layer?.cornerRadius = 3
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = NSColor(Color.accent).cgColor }
     }
 }

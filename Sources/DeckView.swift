@@ -378,6 +378,7 @@ struct DeckView: View {
                         .font(.system(size:11.5,weight:.medium)).padding(.horizontal,9).frame(height:25)
                 }.fixedSize()
             }
+            UpdateBadge(updater:model.updater,action:{ model.selectSettings(.files) })
             HStack(spacing: 2) {
                 GlyphButton(name:"gearshape",title:"설정  ⌘,",action:model.openSettings)
                 GlyphButton(name:"questionmark.circle",title:"사용법",action:{ model.hold = false; model.page = .guide })

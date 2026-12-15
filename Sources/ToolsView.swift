@@ -5,7 +5,8 @@ struct PanelMenus:View {
     var body:some View {
         HStack(spacing:12) {
             Menu {
-                Button("DachsDeck 정보 및 업데이트…") { model.selectSettings(.files) }
+                Button("DachsDeck에 관하여") { model.cancel(); AboutPanel.show() }
+                Button("업데이트 확인…",action:model.checkUpdates)
                 Divider()
                 Button("설정…",action:model.openSettings).keyboardShortcut(",")
                 Button("단축키 설정…",action:model.openCommands)

@@ -129,11 +129,15 @@ enum UpdatePackage {
 }
 
 final class DeckUpdater:ObservableObject {
-    @Published var status = "현재 버전 " + UpdatePackage.current
+    // Result shown after "현재 버전 {v}"; empty until the first check.
+    @Published var status = ""
     @Published var checking = false
     @Published var available:String?
     @Published var staged = false
     @Published var lastFailure:String?
+    @Published private(set) var verifying = false
+    // Set when this copy can never replace itself, such as a source build.
+    @Published private(set) var blocked:String?
     private var pending:(URL,String)?
     private var timer:Timer?
     private var retry:Timer?
@@ -161,8 +165,23 @@ final class DeckUpdater:ObservableObject {
         checking = false
         pending = nil
         staged = false
+        verifying = false
         available = nil
-        status = "현재 버전 " + UpdatePackage.current
+        status = ""
+    }
+    var stagedVersion:String? { staged ? pending?.1 : nil }
+    // The version the new-version badge and menu notice refer to.
+    var pendingVersion:String? { stagedVersion ?? available }
+    var badge:String? {
+        if let version = stagedVersion { return "\(version) 설치 준비됨" }
+        guard let version = available else { return nil }
+        return checking ? (verifying ? "검증 중" : "다운로드 중") : "새 버전 \(version)"
+    }
+    func probe() {
+        DispatchQueue.global(qos:.utility).async {
+            let reason = UpdatePackage.installable() ? nil : UpdatePackage.Failure.location.localizedDescription
+            DispatchQueue.main.async { self.blocked = reason }
+        }
     }
     private func discard(_ url:URL) {
         try? FileManager.default.removeItem(at:url)
@@ -172,7 +191,7 @@ final class DeckUpdater:ObservableObject {
         guard !checking, !staged else { return }
         checking = true
         available = nil
-        status = "새 버전 확인 중…"
+        status = "확인 중…"
         let token = generation
         let endpoint = URL(string:"https://api.github.com/repos/\(UpdatePackage.repository)/releases/latest")!
         network.dataTask(with:endpoint) { data,response,error in
@@ -191,9 +210,9 @@ final class DeckUpdater:ObservableObject {
                 switch result {
                 case .success(let version?):
                     self.available = version
-                    self.status = "새 버전 \(version)이 있습니다."
+                    self.status = "새 버전 \(version)"
                     if self.automatic { self.prepare(version) }
-                case .success(nil): self.status = "최신 버전입니다."
+                case .success(nil): self.status = "최신 버전"
                 case .failure(let error): self.status = error.localizedDescription
                 }
             }
@@ -213,7 +232,7 @@ final class DeckUpdater:ObservableObject {
         guard !checking, !staged, version == available, UpdatePackage.valid(version) else { return }
         let token = generation
         checking = true
-        status = "v\(version) 다운로드 및 검증 중…"
+        status = "새 버전 \(version) 다운로드 및 검증 중…"
         let url = URL(string:"https://github.com/\(UpdatePackage.repository)/releases/download/v\(version)/DachsDeck-\(version).dmg")!
         let network = self.network
         DispatchQueue.global(qos:.utility).async {
@@ -236,6 +255,7 @@ final class DeckUpdater:ObservableObject {
                       let size = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize, size <= 104_857_600 else {
                     throw UpdatePackage.Failure.metadata
                 }
+                DispatchQueue.main.async { if self.generation == token { self.verifying = true } }
                 return try UpdatePackage.stage(file,version:version)
             }
             DispatchQueue.main.async {
@@ -244,6 +264,7 @@ final class DeckUpdater:ObservableObject {
                     return
                 }
                 self.checking = false
+                self.verifying = false
                 switch result {
                 case .failure(let error):
                     self.status = error.localizedDescription
@@ -252,7 +273,7 @@ final class DeckUpdater:ObservableObject {
                     self.pending = (app,version)
                     self.staged = true
                     self.available = nil
-                    self.status = "검증 완료 · 종료 시 \(version) 설치 예정"
+                    self.status = "새 버전 \(version) 검증 완료 · 종료 시 설치"
                 }
             }
         }.resume()

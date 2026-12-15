@@ -32,6 +32,11 @@ struct SettingsFile:Codable {
 }
 
 extension DeckModel {
+    func checkUpdates() {
+        // A copy that cannot replace itself still learns about new versions; only installing is off.
+        updater.check()
+        selectSettings(.files)
+    }
     func transferSettings(importing:Bool) {
         guard !demo, !testing, !fileDialog else { return }
         fileDialog = true
@@ -97,25 +102,27 @@ struct AdvancedSettings:View {
                         Button("가져오기…") { model.transferSettings(importing:true) }
                         Button("내보내기…") { model.transferSettings(importing:false) }
                     }
-                    Text("로그인 항목과 자동 업데이트는 이 Mac의 설정을 유지합니다.")
+                    Text("로그인 항목과 업데이트 자동 확인은 이 Mac의 설정을 유지합니다.")
                         .font(.system(size:12)).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
                 }.frame(maxWidth:.infinity,alignment:.leading)
                 Color.line.frame(width:1)
                 VStack(alignment:.leading,spacing:16) {
                     Label("업데이트",systemImage:"arrow.triangle.2.circlepath").font(.headline)
-                    Toggle("자동 업데이트",isOn:Binding(get:{ model.options.autoUpdate },set:{ model.configure(\.autoUpdate,$0) }))
-                        .toggleStyle(.switch).controlSize(.small)
+                    Toggle("업데이트 자동 확인",isOn:Binding(get:{ model.options.autoUpdate },set:{ model.configure(\.autoUpdate,$0) }))
+                        .toggleStyle(.switch).controlSize(.small).disabled(updater.blocked != nil)
                     Text("하루 한 번 GitHub에서 확인하고 앱 종료 시 설치합니다.")
                         .font(.system(size:12)).foregroundStyle(Color.muted)
                     HStack {
                         Button("지금 확인") { updater.check() }.disabled(updater.checking || updater.staged)
                         if let version = updater.available {
-                            Button("\(version) 설치 예약") { updater.prepare(version) }.disabled(updater.checking)
+                            Button("\(version) 설치 예약") { updater.prepare(version) }.disabled(updater.checking || updater.blocked != nil)
                         }
                         if updater.staged { Button("예약 취소",action:updater.cancel) }
                     }
-                    if updater.status != "현재 버전 " + UpdatePackage.current {
-                        Text(updater.status).lineLimit(3).foregroundStyle(Color.muted)
+                    Text("현재 버전 " + UpdatePackage.current + (updater.status.isEmpty ? "" : " · " + updater.status))
+                        .lineLimit(3).foregroundStyle(Color.muted)
+                    if let reason = updater.blocked {
+                        Text(reason).font(.system(size:12)).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
                     }
                     if let failure = updater.lastFailure {
                         Text(failure).lineLimit(3).foregroundStyle(Color.warm)
@@ -123,5 +130,25 @@ struct AdvancedSettings:View {
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }.disabled(model.demo)
         }.padding(34)
+    }
+}
+
+// Shown only while a newer version is known, never for a plain check or its failure.
+struct UpdateBadge:View {
+    @ObservedObject var updater:DeckUpdater
+    var action:() -> Void
+    var body:some View {
+        if let text = updater.badge, let version = updater.pendingVersion {
+            Button(action:action) {
+                ViewThatFits(in:.horizontal) {
+                    Label(text,systemImage:"arrow.down.circle").padding(.horizontal,9)
+                    Image(systemName:"arrow.down.circle").padding(.horizontal,5)
+                }
+                .font(.system(size:11.5,weight:.semibold)).foregroundStyle(Color.ink)
+                .frame(height:22).background(Color.primaryButton,in:Capsule())
+            }
+            .buttonStyle(.plain).focusable(false)
+            .help("DachsDeck \(version) · 눌러서 업데이트 화면 열기").accessibilityLabel(text)
+        }
     }
 }
