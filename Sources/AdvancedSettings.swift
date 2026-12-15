@@ -117,6 +117,9 @@ struct AdvancedSettings:View {
                     if updater.status != "현재 버전 " + UpdatePackage.current {
                         Text(updater.status).lineLimit(3).foregroundStyle(Color.muted)
                     }
+                    if let failure = updater.lastFailure {
+                        Text(failure).lineLimit(3).foregroundStyle(Color.warm)
+                    }
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }.disabled(model.demo)
         }.padding(34)

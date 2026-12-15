@@ -71,11 +71,16 @@ enum UpdatePackage {
             throw Failure.version
         }
     }
-    static func stage(_ download:URL, version:String) throws -> URL {
-        let fm = FileManager.default, app = Bundle.main.bundleURL
+    // Checked before downloading too, so a copy that can never be replaced does not download every day.
+    static func installable(_ app:URL = Bundle.main.bundleURL) -> Bool {
+        let fm = FileManager.default
         let apps = fm.urls(for:.applicationDirectory,in:[.localDomainMask,.userDomainMask])
-        guard apps.contains(where:{ $0.standardizedFileURL.path == app.deletingLastPathComponent().standardizedFileURL.path }),
-              fm.isWritableFile(atPath:app.deletingLastPathComponent().path), trusted(app) else { throw Failure.location }
+        return apps.contains(where:{ $0.standardizedFileURL.path == app.deletingLastPathComponent().standardizedFileURL.path })
+            && fm.isWritableFile(atPath:app.deletingLastPathComponent().path) && trusted(app)
+    }
+    static func stage(_ download:URL, version:String) throws -> URL {
+        let app = Bundle.main.bundleURL
+        guard installable(app) else { throw Failure.location }
         return try unpack(download,version:version,near:app)
     }
 
@@ -114,6 +119,11 @@ enum UpdatePackage {
     // Exchange names on the same volume in one operation. Failure keeps the current app intact.
     static func exchange(_ app:URL, staged:URL, version:String) throws {
         try validate(staged,version:version)
+        // The bundle on disk may have been replaced by a newer version while this one was running.
+        let plist = try Data(contentsOf:app.appendingPathComponent("Contents/Info.plist"))
+        let info = try PropertyListSerialization.propertyList(from:plist,format:nil) as? [String:Any]
+        guard let installed = info?["CFBundleShortVersionString"] as? String,
+              installed.compare(version,options:.numeric) != .orderedDescending else { throw Failure.version }
         guard trusted(app), renamex_np(app.path,staged.path,UInt32(RENAME_SWAP)) == 0 else { throw Failure.location }
     }
 }
@@ -123,8 +133,10 @@ final class DeckUpdater:ObservableObject {
     @Published var checking = false
     @Published var available:String?
     @Published var staged = false
+    @Published var lastFailure:String?
     private var pending:(URL,String)?
     private var timer:Timer?
+    private var retry:Timer?
     private var automatic = false
     private var generation = UUID()
     private let network = URLSession(configuration:.ephemeral)
@@ -133,7 +145,9 @@ final class DeckUpdater:ObservableObject {
         guard enabled != automatic else { return }
         automatic = enabled
         timer?.invalidate()
-        if !enabled { cancel(); return }
+        retry?.invalidate()
+        // Switching automatic checks off keeps an update that is already verified and scheduled.
+        if !enabled { if !staged { cancel() }; return }
         let now = Date()
         let last = UserDefaults.standard.object(forKey:"lastUpdateCheck") as? Date ?? .distantPast
         if now.timeIntervalSince(last) >= 86_400 || last > now { check() }
@@ -160,7 +174,6 @@ final class DeckUpdater:ObservableObject {
         available = nil
         status = "새 버전 확인 중…"
         let token = generation
-        if automatic { UserDefaults.standard.set(Date(),forKey:"lastUpdateCheck") }
         let endpoint = URL(string:"https://api.github.com/repos/\(UpdatePackage.repository)/releases/latest")!
         network.dataTask(with:endpoint) { data,response,error in
             let result = Result<String?,Error> {
@@ -171,6 +184,10 @@ final class DeckUpdater:ObservableObject {
             DispatchQueue.main.async {
                 guard self.generation == token else { return }
                 self.checking = false
+                if self.automatic {
+                    if case .failure = result { self.retrySoon() }
+                    else { UserDefaults.standard.set(Date(),forKey:"lastUpdateCheck") }
+                }
                 switch result {
                 case .success(let version?):
                     self.available = version
@@ -182,12 +199,36 @@ final class DeckUpdater:ObservableObject {
             }
         }.resume()
     }
+    // A check that fails at login, before the network is up, is retried within the hour, not the next day.
+    private func retrySoon() {
+        guard retry?.isValid != true else { return }
+        let next = Timer(timeInterval:3600,repeats:false) { [weak self] _ in
+            guard let self, self.automatic else { return }
+            self.check()
+        }
+        RunLoop.main.add(next,forMode:.common)
+        retry = next
+    }
     func prepare(_ version:String) {
         guard !checking, !staged, version == available, UpdatePackage.valid(version) else { return }
         let token = generation
         checking = true
         status = "v\(version) 다운로드 및 검증 중…"
         let url = URL(string:"https://github.com/\(UpdatePackage.repository)/releases/download/v\(version)/DachsDeck-\(version).dmg")!
+        let network = self.network
+        DispatchQueue.global(qos:.utility).async {
+            guard UpdatePackage.installable() else {
+                DispatchQueue.main.async {
+                    guard self.generation == token else { return }
+                    self.checking = false
+                    self.status = UpdatePackage.Failure.location.localizedDescription
+                }
+                return
+            }
+            self.download(url,version:version,token:token,network:network)
+        }
+    }
+    private func download(_ url:URL, version:String, token:UUID, network:URLSession) {
         network.downloadTask(with:url) { file,response,error in
             let result = Result<URL,Error> {
                 if let error { throw error }
@@ -204,7 +245,9 @@ final class DeckUpdater:ObservableObject {
                 }
                 self.checking = false
                 switch result {
-                case .failure(let error): self.status = error.localizedDescription
+                case .failure(let error):
+                    self.status = error.localizedDescription
+                    if self.automatic && error is URLError { self.retrySoon() }
                 case .success(let app):
                     self.pending = (app,version)
                     self.staged = true

@@ -26,6 +26,27 @@ struct WindowRules: Equatable, Codable {
         apps[rule.id] = rule.configured ? rule : nil
     }
 }
+extension AppRule {
+    init(from decoder:Decoder) throws {
+        let c = try decoder.container(keyedBy:CodingKeys.self)
+        self.init(id:try c.decode(String.self,forKey:.id),name:try c.decode(String.self,forKey:.name))
+        excluded = c.value(.excluded,or:false)
+        tile = c.optional(.tile)
+        displayKey = c.optional(.displayKey)
+        displayName = c.optional(.displayName)
+    }
+}
+extension WindowRules {
+    init(from decoder:Decoder) throws {
+        let c = try decoder.container(keyedBy:CodingKeys.self)
+        self.init()
+        reconnect = c.value(.reconnect,or:reconnect)
+        // Drop only the rules that cannot be read.
+        if let raw = c.optional(.apps) as [String:Lenient<AppRule>]? {
+            apps = raw.compactMapValues(\.value)
+        }
+    }
+}
 
 // Tracks live windows only. Reconnection positions and launch PIDs are never persisted.
 struct WindowAutomation {

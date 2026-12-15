@@ -109,6 +109,22 @@ extension DachsDeck {
         let restored = try! SettingsFile.decode(data)
         check(restored.prefs.options?.autoUpdate == false && restored.prefs.options?.theme == .light && restored.prefs.rules == prefs.rules,"portable preferences")
         check(restored.sets[0].plan(m.rows,screens:[a,b]) != nil,"portable multi-monitor profile")
+        let legacy = Data(#"{"gap":8,"cycle":"renamed","options":{"linked":true,"theme":"renamed"},"rules":{"apps":{"a":{"id":"a","name":"A","excluded":true,"tile":"renamed"},"b":{"id":"b"}}}}"#.utf8)
+        let old = try? JSONDecoder().decode(Preferences.self,from:legacy)
+        check(old?.gap == 8 && old?.cycle == .option && old?.options?.linked == true && old?.options?.outline == true
+              && old?.options?.theme == .dark && old?.rules?.apps.keys.sorted() == ["a"] && old?.rules?.apps["a"]?.excluded == true,
+              "unknown or missing fields keep the other settings")
+        let suite = "com.bananapanya.dachsdeck.check.\(UUID().uuidString)"
+        if let db = UserDefaults(suiteName:suite) {
+            let one = try! JSONEncoder().encode(file.sets[0])
+            db.set(Data("[".utf8) + one + Data(#",{"id":"broken"}]"#.utf8),forKey:Shelf.key)
+            check(Shelf.load(db).map(\.id) == [file.sets[0].id] && db.data(forKey:Shelf.key + ".unreadable") != nil,
+                  "one unreadable layout keeps the others")
+            db.set(Data("broken".utf8),forKey:Preferences.key)
+            check(Preferences.read(db) == Preferences() && db.data(forKey:Preferences.key + ".unreadable") != nil,
+                  "unreadable preferences are kept for recovery")
+            db.removePersistentDomain(forName:suite)
+        }
         var invalid = file
         invalid.sets[0].frames = []
         let bad = try! JSONEncoder().encode(invalid)

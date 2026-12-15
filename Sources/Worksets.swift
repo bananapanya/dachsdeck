@@ -8,7 +8,12 @@ struct Slot: Codable, Equatable {
     init(_ window: WindowItem, salt: UUID) {
         app = window.app
         bundle = window.bundleID
-        titleDigest = Self.digest(window.title,salt)
+        titleDigest = Self.digest(window,salt)
+    }
+    // A generated title names a z-order position, not a window. All untitled windows of an app
+    // share one digest, so two of them are never matched automatically.
+    static func digest(_ window: WindowItem,_ salt: UUID) -> Data {
+        digest(window.untitled ? "" : window.title,salt)
     }
     static func digest(_ title: String,_ salt: UUID) -> Data {
         Data(SHA256.hash(data: Data((salt.uuidString + title.precomposedStringWithCanonicalMapping).utf8)))
@@ -68,7 +73,7 @@ struct Workset: Identifiable, Codable {
         // When two windows have the same title, make the user choose. Do not guess by z-order.
         for (i,slot) in slots.enumerated() where result[i] == nil {
             let candidates = rows.filter {
-                !taken.contains($0.id) && slot.accepts($0) && Slot.digest($0.title,id) == slot.titleDigest
+                !taken.contains($0.id) && slot.accepts($0) && Slot.digest($0,id) == slot.titleDigest
             }
             let peers = slots.indices.filter { result[$0] == nil && slots[$0] == slot }
             if candidates.count == 1 && peers.count == 1, let row = candidates.first {
@@ -84,7 +89,14 @@ enum Shelf {
     static let key = "worksets.1"
     static let capacity = 9
     static func load(_ db: UserDefaults) -> [Workset] {
-        guard let data = db.data(forKey:key), let items = try? JSONDecoder().decode([Workset].self,from:data) else { return [] }
+        guard let data = db.data(forKey:key) else { return [] }
+        // One unreadable layout must not discard the others. Keep the original data for recovery.
+        guard let entries = try? JSONDecoder().decode([Lenient<Workset>].self,from:data) else {
+            db.set(data,forKey:key + ".unreadable")
+            return []
+        }
+        let items = entries.compactMap(\.value)
+        if items.count != entries.count { db.set(data,forKey:key + ".unreadable") }
         var keys = Set<UUID>()
         return Array(items.filter { $0.valid && keys.insert($0.id).inserted }.prefix(capacity))
     }

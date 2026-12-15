@@ -8,6 +8,19 @@ enum InputReset: String {
     case tab = "이 탭 기본값 복원", all = "입력 설정 전체 복원", system = "단축키·제스처·스크롤 모두 끄기"
 }
 
+extension InputSettings {
+    init(from decoder:Decoder) throws {
+        let c = try decoder.container(keyedBy:CodingKeys.self)
+        self.init()
+        search = c.value(.search,or:search)
+        cycle = c.value(.cycle,or:cycle)
+        rescue = c.value(.rescue,or:rescue)
+        shortcutGuide = c.optional(.shortcutGuide)
+        commands = c.value(.commands,or:commands)
+        scroll = c.value(.scroll,or:scroll)
+    }
+}
+
 struct InputSettings: Equatable, Codable {
     var search: SearchKey = .space
     var cycle: CycleKey = .option

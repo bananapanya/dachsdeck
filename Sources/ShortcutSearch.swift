@@ -45,7 +45,10 @@ struct ShortcutSearch {
         var keyOnly: Bool { isKey && (!modifiers.isEmpty || (key.count == 1 && key.first?.isASCII == true)) }
 
         init(_ label: String, typed: Bool = false) {
-            var rest = Search.normalize(label)[...]
+            // Typed queries keep word breaks: "option s" is a chord, "options" is a word.
+            var rest = (typed ? Self.spaced(label) : Search.normalize(label))[...]
+            func skipSpaces() { while rest.first == " " { rest.removeFirst() } }
+            skipSpaces()
             while let first = rest.first {
                 if "⌘⌥⌃⇧🌐".contains(first) {
                     modifiers.insert(first)
@@ -53,18 +56,29 @@ struct ShortcutSearch {
                 } else if rest.hasPrefix("fn") {
                     modifiers.insert("🌐")
                     rest = rest.dropFirst(2)
-                } else if typed, let (name,flag) = Self.names.first(where:{ rest.hasPrefix($0.0) }) {
+                } else if typed, let (name,flag) = Self.names.first(where:{ rest.hasPrefix($0.0) && Self.ends(rest.dropFirst($0.0.count)) }) {
                     modifiers.insert(flag)
                     rest = rest.dropFirst(name.count)
                 } else { break }
+                skipSpaces()
                 // Consume just the delimiter in "cmd++". The second plus is the key.
                 if typed && rest.first == "+" && rest.count > 1 { rest.removeFirst() }
+                skipSpaces()
             }
-            let base = String(rest)
+            let base = String(rest.filter { $0 != " " })
             let parsed = Self.keys[base] ?? base
             key = parsed
             isKey = parsed.count == 1 || ["space","tab","esc","help"].contains(parsed) ||
                 (parsed.hasPrefix("f") && Int(parsed.dropFirst()) != nil)
+        }
+
+        private static func spaced(_ label: String) -> String {
+            String(label.precomposedStringWithCanonicalMapping.lowercased().map { $0.isWhitespace ? " " : $0 })
+        }
+        // A spelled modifier name must end at a space, "+", a symbol or the end of the query.
+        private static func ends(_ rest: Substring) -> Bool {
+            guard let next = rest.first else { return true }
+            return " +⌘⌥⌃⇧🌐".contains(next)
         }
 
         func matches(_ label: String) -> Bool {
@@ -83,7 +97,8 @@ struct ShortcutSearch {
             ShortcutGroup(title:"System",items:[.init(title:"Spotlight 검색",keys:"⌘Space"),
                                                .init(title:"영역 캡처",keys:"⇧⌘4"),.init(title:"Mission Control",keys:"⌃↑"),
                                                .init(title:"좌측 절반",keys:"fn⌃←")]),
-            ShortcutGroup(title:"View",items:[.init(title:"Settings",keys:"⌘,"),.init(title:"Zoom In",keys:"⌘+")])
+            ShortcutGroup(title:"View",items:[.init(title:"Settings",keys:"⌘,"),.init(title:"Zoom In",keys:"⌘+"),
+                                             .init(title:"Show Options",keys:"")])
         ]
         func results(_ query:String) -> [ShortcutItem] { ShortcutSearch(query).filter(groups).flatMap(\.items) }
         check(ShortcutSearch(" \n").isEmpty && ShortcutSearch("").filter(groups) == groups,"empty shortcut search")
@@ -96,5 +111,7 @@ struct ShortcutSearch {
               results("c").map(\.keys) == ["⌘C","⇧⌘C"],"punctuation and bare keys")
         check(results("편집 텍스트").count == 2 && results("ㅂㅅ").count == 2 && results("캡처").count == 1 &&
               results("missionCONTROL").count == 1 && results("없는 기능").isEmpty,"menu path, title and Hangul initials")
+        check(results("options").map(\.title) == ["Show Options"] && results("option s").isEmpty &&
+              results(" cmd c ") == [copy],"modifier names only as whole words")
     }
 }

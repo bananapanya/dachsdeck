@@ -17,6 +17,9 @@ final class CommandTab {
         let flags = event.flags
         let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         if repeated && !claimed { return false }
+        // Keep swallowing a held Tab after ⌘ is released, until its key up. Otherwise the
+        // repeats type tabs into the window that was just activated.
+        if repeated && !flags.contains(.maskCommand) { return true }
         guard flags.contains(.maskCommand), flags.intersection([.maskControl,.maskAlternate,.maskSecondaryFn]).isEmpty,
               allowed() else { return false }
         claimed = true

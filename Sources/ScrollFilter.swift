@@ -8,6 +8,22 @@ struct ScrollAxes: Codable, Equatable {
     var vertical = false
     var horizontal = false
 }
+extension ScrollAxes {
+    init(from decoder:Decoder) throws {
+        let c = try decoder.container(keyedBy:CodingKeys.self)
+        self.init(vertical:c.value(.vertical,or:false),horizontal:c.value(.horizontal,or:false))
+    }
+}
+extension ScrollSettings {
+    init(from decoder:Decoder) throws {
+        let c = try decoder.container(keyedBy:CodingKeys.self)
+        self.init()
+        enabled = c.value(.enabled,or:enabled)
+        wheel = c.value(.wheel,or:wheel)
+        touch = c.value(.touch,or:touch)
+        smoothWheel = c.value(.smoothWheel,or:smoothWheel)
+    }
+}
 
 struct ScrollSettings: Codable, Equatable {
     var enabled = false

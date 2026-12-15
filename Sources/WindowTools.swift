@@ -22,6 +22,21 @@ struct DeckOptions:Equatable, Codable {
     var linked = false
     var autoUpdate = false
 }
+extension DeckOptions {
+    init(from decoder:Decoder) throws {
+        let c = try decoder.container(keyedBy:CodingKeys.self)
+        self.init()
+        theme = c.value(.theme,or:theme)
+        style = c.optional(.style)
+        grouping = c.optional(.grouping)
+        previews = c.optional(.previews)
+        displayOnly = c.value(.displayOnly,or:displayOnly)
+        outline = c.value(.outline,or:outline)
+        suggest = c.value(.suggest,or:suggest)
+        linked = c.value(.linked,or:linked)
+        autoUpdate = c.value(.autoUpdate,or:autoUpdate)
+    }
+}
 
 struct FillRequest {
     let anchor:WindowItem

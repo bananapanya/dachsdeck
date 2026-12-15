@@ -104,7 +104,8 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.model.updater.schedule(self.model.prefs.options?.autoUpdate == true)
         }
         if let error = UserDefaults.standard.string(forKey:"lastUpdateError") {
-            model.updater.status = "지난 업데이트 실패 · " + error
+            // Shown apart from the status, which the first automatic check replaces.
+            model.updater.lastFailure = "지난 업데이트 실패 · " + error
             UserDefaults.standard.removeObject(forKey:"lastUpdateError")
         }
         model.appearanceChanged()

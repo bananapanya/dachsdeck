@@ -172,3 +172,21 @@ enum Cycle {
         return ((base + delta) % count + count) % count
     }
 }
+
+// Synthesized decoding fails as a whole when one field is missing, renamed or unknown
+// (for example a Korean enum label changed in a later version). Settings decode field by field
+// so that one such field falls back to its default instead of resetting every setting.
+extension KeyedDecodingContainer {
+    func value<T:Decodable>(_ key:Key, or fallback:T) -> T {
+        (try? decodeIfPresent(T.self,forKey:key)) ?? fallback
+    }
+    func optional<T:Decodable>(_ key:Key) -> T? {
+        try? decodeIfPresent(T.self,forKey:key)
+    }
+}
+
+/// Decodes one element of a stored collection without failing the whole collection.
+struct Lenient<T:Decodable>: Decodable {
+    let value: T?
+    init(from decoder:Decoder) throws { value = try? T(from:decoder) }
+}

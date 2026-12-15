@@ -123,6 +123,16 @@ struct CommandMap: Equatable, Codable {
         directions = directions.filter { $0.value != command }
     }
 }
+extension CommandMap {
+    init(from decoder:Decoder) throws {
+        let c = try decoder.container(keyedBy:CodingKeys.self)
+        self.init()
+        enabled = c.value(.enabled,or:enabled)
+        menuDrag = c.value(.menuDrag,or:menuDrag)
+        keys = c.value(.keys,or:keys)
+        directions = c.value(.directions,or:directions)
+    }
+}
 
 extension Preferences {
     var reservedKeys: [KeyChord:String] {

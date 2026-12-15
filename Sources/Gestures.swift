@@ -67,7 +67,7 @@ final class PointerGesture {
             window.hidesOnDeactivate = false
             window.level = .popUpMenu
             window.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.transient,.ignoresCycle]
-            if let area = NSScreen.screens.first(where:{ $0.frame.contains(path.origin) })?.visibleFrame ?? NSScreen.main?.visibleFrame {
+            if let area = Display.screen(at:path.origin)?.visibleFrame ?? NSScreen.main?.visibleFrame {
                 let x = min(max(area.minX,path.origin.x-window.frame.width/2),area.maxX-window.frame.width)
                 let y = min(max(area.minY,path.origin.y-window.frame.height/2),area.maxY-window.frame.height)
                 window.setFrameOrigin(NSPoint(x:round(x),y:round(y)))

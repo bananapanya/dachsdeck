@@ -18,7 +18,11 @@ extension Display {
         }
     }
     static func mouseScreen() -> NSScreen? {
-        NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+        screen(at:NSEvent.mouseLocation) ?? NSScreen.main
+    }
+    // Cocoa reports a pointer at the top edge as y == frame.maxY, which CGRect.contains excludes.
+    static func screen(at point: NSPoint) -> NSScreen? {
+        NSScreen.screens.first { NSMouseInRect(point,$0.frame,false) }
     }
 }
 
@@ -37,6 +41,8 @@ struct WindowItem: Identifiable {
     var rank = Int.max
     var main = false
     var bundleID: String? = nil
+    /// The title is a generated name such as "앱 · 창 2", which follows z-order rather than the window.
+    var untitled = false
 
     var canAutoPlace: Bool { !full && !hidden && !minimized && !remembered && !bounds.isEmpty }
     func screen(_ screens: [Display]) -> Display? { Display.best(for: bounds, in: screens) }
@@ -132,7 +138,8 @@ enum WindowBridge {
         let fallback = index == 0 ? app.name : "\(app.name) · 창 \(index + 1)"
         return WindowItem(pid: app.pid, app: app.name, title: title.isEmpty ? fallback : title,
                           bounds: r ?? .zero, icon: app.icon, ax: w, minimized: mini, hidden: app.hidden,
-                          full: (a[6] as? Bool) == true, main: (a[7] as? Bool) == true, bundleID: app.bundleID)
+                          full: (a[6] as? Bool) == true, main: (a[7] as? Bool) == true, bundleID: app.bundleID,
+                          untitled: title.isEmpty)
     }
 
     static func focusedWindow(_ pid:pid_t) -> AXUIElement? {
@@ -151,7 +158,12 @@ enum WindowBridge {
     static func windows(_ app: AppInfo, old: [WindowItem]) -> [WindowItem] {
         let node = AXUIElementCreateApplication(app.pid)
         AXUIElementSetMessagingTimeout(node, 0.22)
-        let list = (value(node, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+        var raw: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(node, kAXWindowsAttribute as CFString, &raw)
+        // A busy app times out. Keep its known windows and their IDs (aliases, favorites, layouts)
+        // instead of dropping them for this scan and probing each one again.
+        if status == .cannotComplete && !old.isEmpty { return old }
+        let list = (raw as? [AXUIElement]) ?? []
         var result: [WindowItem] = []
         for (i,w) in list.enumerated() {
             guard var row = item(w, app, index: i) else { continue }

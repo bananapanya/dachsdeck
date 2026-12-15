@@ -225,6 +225,8 @@ struct TimelineView:View {
                 }.padding(.horizontal,24).frame(height:60)
             }
         }
+        // Trimming the oldest entry shifts every index. Fall back to the latest instead of another entry.
+        .onChange(of:model.undoStack.first?.first?.timestamp) { index = nil }
     }
 }
 

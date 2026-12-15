@@ -38,9 +38,13 @@ struct Preferences: Equatable, Codable {
     var order: WindowOrder? // Older preferences decode without a sort choice.
     static let key = "preferences.v2"
     static func read(_ db: UserDefaults) -> Self {
-        if let data = db.data(forKey:key), var value = try? JSONDecoder().decode(Self.self,from:data) {
-            if ![0,4,8,12,16].contains(value.gap) { value.gap = 0 }
-            return value
+        if let data = db.data(forKey:key) {
+            if var value = try? JSONDecoder().decode(Self.self,from:data) {
+                if ![0,4,8,12,16].contains(value.gap) { value.gap = 0 }
+                return value
+            }
+            // The next write replaces the stored value. Keep unreadable data for recovery.
+            db.set(data,forKey:key + ".unreadable")
         }
         var value = Preferences()
         value.cycle = db.bool(forKey:"noTab") ? .off : .option
@@ -50,6 +54,26 @@ struct Preferences: Equatable, Codable {
     var searchHint: String { search == .off ? "메뉴 막대" : search.rawValue }
     func write(_ db: UserDefaults) {
         if let data = try? JSONEncoder().encode(self) { db.set(data,forKey:Self.key) }
+    }
+}
+
+extension Preferences {
+    init(from decoder:Decoder) throws {
+        let c = try decoder.container(keyedBy:CodingKeys.self)
+        self.init()
+        search = c.value(.search,or:search)
+        cycle = c.value(.cycle,or:cycle)
+        rescue = c.value(.rescue,or:rescue)
+        shortcutGuide = c.optional(.shortcutGuide)
+        quiet = c.value(.quiet,or:quiet)
+        singleClick = c.value(.singleClick,or:singleClick)
+        gap = c.value(.gap,or:gap)
+        options = c.optional(.options)
+        commands = c.optional(.commands)
+        scroll = c.optional(.scroll)
+        inputBackup = c.optional(.inputBackup)
+        rules = c.optional(.rules)
+        order = c.optional(.order)
     }
 }
 
