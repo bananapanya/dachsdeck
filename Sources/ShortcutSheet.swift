@@ -244,7 +244,6 @@ struct ShortcutSheet: View {
     }
     private func macHeader(_ groups:[ShortcutGroup]) -> some View {
         HStack(spacing:10) {
-            Image(systemName:"desktopcomputer").foregroundStyle(Color.accent)
             Text("Mac 기본 단축키")
             Spacer()
             count(groups)
@@ -295,7 +294,7 @@ struct ShortcutSheet: View {
                             Image(systemName:"arrow.turn.down.right").font(.system(size:11))
                         }
                         Text(group.title).lineLimit(2)
-                    }.font(.system(size:13,weight:.semibold)).foregroundStyle(Color.accent)
+                    }.font(.system(size:13,weight:.semibold)).foregroundStyle(Color.muted)
                     Color.line.frame(height:1).padding(.vertical,6)
                     ForEach(group.items.indices,id:\.self) { i in
                         ShortcutRow(item:group.items[i],perform:perform)

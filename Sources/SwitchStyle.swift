@@ -26,13 +26,22 @@ enum SwitchStyle:String, Codable, CaseIterable {
         }
     }
     var showsImages:Bool { self != .icons && self != .list && self != .classic }
-    var fillsScreen:Bool { self == .overview || self == .aero || self == .single }
+    var fillsScreen:Bool { self == .aero || self == .single }
+    static let cell = CGSize(width:232,height:182)
+    static let margin = CGSize(width:30,height:68)
     func size(in area:CGSize,count:Int) -> CGSize {
         let n = CGFloat(max(count,1))
         switch self {
-        case .list: return CGSize(width:min(570,area.width),height:min(area.height,max(210,min(11,n)*49 + 115)))
-        case .icons: return CGSize(width:min(max(1,area.width-20),max(470,min(n,13)*89+48)),height:min(228,area.height))
-        case .strip: return CGSize(width:min(max(1,area.width-20),max(510,min(n,7)*235+42)),height:min(area.height,325))
+        case .overview:
+            let columns = max(1,((area.width*0.94-Self.margin.width)/Self.cell.width).rounded(.down))
+            let lines = max(1,((area.height*0.92-Self.margin.height)/Self.cell.height).rounded(.down))
+            var across = min(columns,max(2,(n*1.5).squareRoot().rounded(.up)))
+            while across < columns && (n/across).rounded(.up) > lines { across += 1 }
+            let down = min(lines,(n/across).rounded(.up))
+            return CGSize(width:across*Self.cell.width+Self.margin.width,height:down*Self.cell.height+Self.margin.height)
+        case .list: return CGSize(width:min(570,area.width),height:min(area.height,min(11,n)*49 + 72))
+        case .icons: return CGSize(width:min(max(1,area.width-20),max(470,min(n,13)*89+48)),height:min(158,area.height))
+        case .strip: return CGSize(width:min(max(1,area.width-20),max(510,min(n,7)*235+42)),height:min(area.height,280))
         case .classic: return CGSize(width:RootView.width,height:RootView.height)
         default: return area
         }

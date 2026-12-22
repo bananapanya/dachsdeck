@@ -102,7 +102,7 @@ enum InputChecks {
         m.syncHotkeys = { keySyncs += 1 }
         m.openCommands()
         m.changeInputs { $0.scroll.enabled = true }
-        check(scrollSyncs == 1 && keySyncs == 0 && !m.commands.enabled,"scroll works independently")
+        check(scrollSyncs == 1 && keySyncs == 0 && m.commands == CommandMap(),"scroll works independently")
         m.changeInputs { $0.commands.enabled = true; $0.cycle = .command; $0.search = .d }
         check(keySyncs == 1 && m.switchCycle.releaseFlag == .command,"Command release is active only by choice")
         let legacy = try? JSONEncoder().encode(m.prefs)

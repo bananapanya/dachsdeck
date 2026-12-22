@@ -26,12 +26,12 @@ struct SwitchPage {
     }
     var capacity:Int {
         switch style {
-        case .overview: return min(20,max(4,Int(size.width/230)*max(2,Int(size.height/170))))
+        case .overview: return max(1,across*max(1,Int((size.height-SwitchStyle.margin.height)/SwitchStyle.cell.height)))
         case .aero: return 6
         case .strip: return max(1,Int((size.width-25)/206))
         case .icons: return max(1,Int((size.width-30)/85))
         case .single: return 1
-        case .list: return max(1,Int((size.height-106)/49))
+        case .list: return max(1,Int((size.height-70)/49))
         case .classic: return max(1,rows.count)
         }
     }
@@ -42,13 +42,8 @@ struct SwitchPage {
         let start = style == .overview ? index/count*count : min(rows.count-count,max(0,index-count/2))
         return Array(rows[start..<min(start+count,rows.count)])
     }
-    var columns:Int {
-        let count = displayed.count
-        guard count > 1 else { return 1 }
-        let ratio = size.width/max(1,size.height-105)
-        let ideal = CGFloat(count)*ratio/1.55
-        return min(count,max(1,Int(sqrt(max(0,ideal)).rounded())))
-    }
+    private var across:Int { max(1,Int((size.width-SwitchStyle.margin.width)/SwitchStyle.cell.width)) }
+    var columns:Int { max(1,min(displayed.count,across)) }
 }
 
 struct SwitchStage:View {
@@ -56,7 +51,6 @@ struct SwitchStage:View {
     @StateObject private var shots = WindowShots()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var style:SwitchStyle { model.style }
-    private let blue = Color(hex:0x73C8FF)
     private var compact:Bool { !style.fillsScreen }
     private var permissionMissing:Bool { style.showsImages && !model.demo && !model.testing && model.capturesEnabled && !model.captureAllowed }
 
@@ -66,13 +60,12 @@ struct SwitchStage:View {
             let visible = page.displayed
             ZStack {
                 if model.testing {
-                    LinearGradient(colors:[Color(hex:0x364858),Color(hex:0x1F262D)],startPoint:.topLeading,endPoint:.bottomTrailing)
+                    Color(hex:0x2B2B2D)
                 } else {
                     FrostedSurface().overlay(Color.black.opacity(compact ? 0.08 : 0.18))
                 }
                 Color.clear.contentShape(Rectangle()).onTapGesture { model.cancel() }
                 VStack(spacing:0) {
-                    toolbar(page).frame(height:50)
                     Group {
                         if visible.isEmpty {
                             if model.loading { ProgressView().controlSize(.small) }
@@ -89,17 +82,17 @@ struct SwitchStage:View {
                             }
                         }
                     }.frame(maxWidth:.infinity,maxHeight:.infinity)
-                    footer.frame(height:54)
+                    footer(page).frame(height:44)
                 }.padding(.horizontal,compact ? 15 : max(22,geo.size.width*0.034))
-                    .padding(.vertical,compact ? 0 : min(26,geo.size.height*0.024))
+                    .padding(.top,compact ? 18 : 40).padding(.bottom,compact ? 0 : 20)
                 if model.quick?.hasLayout == true {
                     placement
                 }
             }
             .frame(width:geo.size.width,height:geo.size.height)
-            .clipShape(RoundedRectangle(cornerRadius:compact || model.testing ? 20 : 0,style:.continuous))
+            .clipShape(RoundedRectangle(cornerRadius:compact || model.testing ? 14 : 0,style:.continuous))
             .overlay {
-                if compact { RoundedRectangle(cornerRadius:20,style:.continuous).strokeBorder(.white.opacity(0.18)) }
+                if compact { RoundedRectangle(cornerRadius:14,style:.continuous).strokeBorder(.white.opacity(0.15)) }
             }
             .task(id:style.showsImages ? visible.map(ShotKey.init).sorted { $0.id < $1.id } : []) {
                 guard model.useStage, !model.testing, !model.demo, model.capturesEnabled, style.showsImages else { shots.reset(); return }
@@ -113,51 +106,11 @@ struct SwitchStage:View {
         }.foregroundStyle(.white).font(.system(size:13)).environment(\.colorScheme,.dark)
     }
 
-    private func toolbar(_ page:SwitchPage) -> some View {
-        HStack(spacing:12) {
-            Button { model.cycleScope() } label: {
-                HStack(spacing:6) {
-                    Text(model.quick?.scope.rawValue ?? "전체")
-                    Text("\(page.rows.isEmpty ? 0 : page.index+1) / \(page.rows.count)").monospacedDigit().foregroundStyle(.secondary)
-                }
-            }.help("범위  F")
-            if !compact {
-                Button(model.order.rawValue,action:model.nextOrder).foregroundStyle(.secondary).help("정렬  S")
-            }
-            Spacer(minLength:2)
-            if !compact {
-                Button(action:model.focusSwitchWindow) {
-                    Image(systemName:model.session.minimized.isEmpty ? "rectangle.center.inset.filled" : "rectangle.stack")
-                        .frame(width:26,height:28).foregroundStyle(model.session.minimized.isEmpty ? .white.opacity(0.64) : blue)
-                        .contentShape(Rectangle())
-                }.help(model.session.minimized.isEmpty ? "다른 창 최소화  I" : "다른 창 복원  I")
-                    .accessibilityLabel(model.session.minimized.isEmpty ? "다른 창 최소화" : "다른 창 복원")
-            }
-            Button {
-                model.setGrouping(model.groupMode == .apps ? .windows : .apps)
-            } label: {
-                Image(systemName:"square.stack").foregroundStyle(model.groupMode == .apps ? blue : .white.opacity(0.64))
-                    .frame(width:26,height:28).contentShape(Rectangle())
-            }.help("앱별 묶기  G").accessibilityLabel("앱별 묶기")
-            Divider().frame(height:14)
-            HStack(spacing:2) {
-                ForEach(SwitchStyle.allCases,id:\.self) { look in
-                    Button { model.selectStyle(look) } label: {
-                        Image(systemName:look.symbol).font(.system(size:13,weight:.medium))
-                            .frame(width:30,height:27).foregroundStyle(style == look ? .white : .white.opacity(0.65))
-                            .background(.white.opacity(look == style ? 0.19 : 0),in:RoundedRectangle(cornerRadius:7))
-                            .contentShape(Rectangle())
-                    }.help(look.label + "  ·  V").accessibilityLabel(look.label)
-                }
-            }
-        }.buttonStyle(.plain).font(.system(size:12,weight:.medium))
-    }
-
     private func grid(_ page:SwitchPage) -> some View {
         let rows = page.displayed, columns = page.columns
         let lines = (rows.count+columns-1)/columns
         return GeometryReader { geo in
-            let gap = min(34,max(14,geo.size.width*0.022))
+            let gap:CGFloat = 12
             let width = max(1,(geo.size.width - CGFloat(columns-1)*gap)/CGFloat(columns))
             let height = max(1,(geo.size.height - CGFloat(lines-1)*gap)/CGFloat(max(1,lines)))
             VStack(spacing:gap) {
@@ -169,7 +122,7 @@ struct SwitchStage:View {
                     }
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
-        }.padding(.vertical,7)
+        }
     }
 
     private func aero(_ rows:[WindowItem]) -> some View {
@@ -228,7 +181,7 @@ struct SwitchStage:View {
                         Text(row.status(model.screens) ?? row.app).font(.system(size:11.5))
                             .foregroundStyle(.white.opacity(0.73)).lineLimit(1)
                     }.padding(.horizontal,11).frame(height:47)
-                        .background(selected ? Color(hex:0x166DC5) : .clear,in:RoundedRectangle(cornerRadius:8))
+                        .background(selected ? Color.selection : .clear,in:RoundedRectangle(cornerRadius:8))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
@@ -238,7 +191,7 @@ struct SwitchStage:View {
         let count = model.switchGroup(row).count
         if count > 1 && !model.expandedApps.contains(row.pid) {
             Text(String(count)).font(.system(size:11,weight:.bold)).padding(.horizontal,6).frame(height:19)
-                .background(Color(hex:0x256BAE),in:Capsule())
+                .background(.white.opacity(0.2),in:Capsule())
         } else if row.minimized || row.hidden {
             Image(systemName:row.hidden ? "eye.slash.fill" : "minus.circle.fill").font(.system(size:13))
         }
@@ -266,24 +219,25 @@ struct SwitchStage:View {
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    @ViewBuilder private var footer:some View {
-        HStack(spacing:12) {
+    private func footer(_ page:SwitchPage) -> some View {
+        HStack(spacing:14) {
+            Button { model.cycleScope() } label: {
+                Text("\(model.quick?.scope.rawValue ?? "전체")  \(page.rows.isEmpty ? 0 : page.index+1)/\(page.rows.count)").monospacedDigit()
+            }.help("표시 범위 바꾸기  F")
             if let row = model.current, style == .aero || style == .single || style == .icons {
-                ItemIcon(row:row,size:20)
-                Text(model.name(row)).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+                Text(model.name(row)).foregroundStyle(.white).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 groupBadge(row)
-            } else if let row = model.current, model.switchGroup(row).count > 1 {
-                Button(model.expandedApps.contains(row.pid) ? "E  접기" : "E  펼치기") { model.toggleGroup(row) }
-            } else {
-                Button("Space  검색") { model.hold = false; model.focus() }.foregroundStyle(.secondary)
             }
             Spacer(minLength:6)
-            if permissionMissing {
-                Button("미리보기 허용") { model.hold = false; model.enableCapture() }.foregroundStyle(blue)
-            } else if model.quick?.hasLayout != true {
-                Button("V  보기",action:model.changeStyle).foregroundStyle(.secondary)
+            if let row = model.current, model.switchGroup(row).count > 1 {
+                Button(model.expandedApps.contains(row.pid) ? "E 접기" : "E 펼치기") { model.toggleGroup(row) }
             }
-        }.font(.system(size:12,weight:.medium)).buttonStyle(.plain)
+            if permissionMissing { Button("창 미리보기 켜기…") { model.hold = false; model.enableCapture() } }
+            else if model.quick?.hasLayout != true {
+                Button("V 보기",action:model.changeStyle).help("보기 방식 바꾸기. 지금은 " + style.label)
+                Button("Space 검색") { model.hold = false; model.focus() }
+            }
+        }.font(.system(size:12)).foregroundStyle(.white.opacity(0.65)).buttonStyle(.plain)
     }
 
     private var placement:some View {
@@ -337,7 +291,7 @@ struct WindowPicture:View {
         }
         .overlay {
             if selected {
-                RoundedRectangle(cornerRadius:11,style:.continuous).stroke(Color(hex:0x62BEFF),lineWidth:3).padding(-3)
+                RoundedRectangle(cornerRadius:11,style:.continuous).stroke(Color.accent,lineWidth:3).padding(-3)
             }
         }
         .aspectRatio(aspect,contentMode:.fit)

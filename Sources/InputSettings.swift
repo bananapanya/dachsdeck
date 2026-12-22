@@ -18,6 +18,7 @@ extension InputSettings {
         shortcutGuide = c.optional(.shortcutGuide)
         commands = c.value(.commands,or:commands)
         scroll = c.value(.scroll,or:scroll)
+        commands.adoptPlacementKeys(basicKeys)
     }
 }
 
@@ -32,18 +33,22 @@ struct InputSettings: Equatable, Codable {
     }
     var commands = CommandMap()
     var scroll = ScrollSettings()
+    var basicKeys: [KeyChord] {
+        (search == .off ? [] : [KeyChord(search.code,search.flags)]) + (rescue ? [KeyChord(kVK_ANSI_R)] : [])
+    }
     var basicCollision: (KeyChord,DeckCommand)? {
-        var keys = [KeyChord]()
-        if search != .off { keys.append(KeyChord(search.code,search.flags)) }
-        if rescue { keys.append(KeyChord(kVK_ANSI_R)) }
-        for key in keys {
+        for key in basicKeys {
             if let other = commands.keys.first(where:{ $0.value == key }) { return (key,other.key) }
         }
         return nil
     }
 
     mutating func reset(_ scope:InputReset, tab:InputTab) {
-        let defaults = InputSettings()
+        var defaults = InputSettings()
+        // Numbers belong to the pinned apps, not to the default bindings.
+        for case let (.favorite(n),key) in commands.keys where !defaults.commands.keys.values.contains(key) {
+            defaults.commands.keys[.favorite(n)] = key
+        }
         switch scope {
         case .system:
             search = .off
@@ -86,7 +91,7 @@ extension Preferences {
     var inputs: InputSettings {
         get {
             InputSettings(search:search,cycle:cycle,rescue:rescue,shortcutGuide:shortcutGuide,
-                          commands:commands ?? CommandMap(),scroll:scroll ?? ScrollSettings())
+                          commands:map,scroll:scroll ?? ScrollSettings())
         }
         set {
             search = newValue.search
@@ -131,6 +136,7 @@ extension DeckModel {
     func changeInputs(_ edit:(inout InputSettings) -> Void) {
         var next = inputs
         edit(&next)
+        next.commands.yield(to:next.basicKeys)
         guard next != inputs else { recording = nil; transferKey = nil; return }
         if let (key,owner) = next.basicCollision, inputs.basicCollision?.0 != key {
             feedback("\(key.label) · ‘\(owner.title(library))’의 연결을 먼저 해제하세요.")

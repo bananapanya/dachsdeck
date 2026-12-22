@@ -42,7 +42,7 @@ final class Hotkeys {
         registered.removeAll()
         pressed.removeAll()
     }
-    func install(access: Bool, prefs: Preferences, library:[Workset] = []) -> [String] {
+    func install(access: Bool, prefs: Preferences, library:[Workset] = [], yielding:Bool = false) -> [String] {
         reset()
         var failed = [String]()
         func register(_ id: Int,_ name: String,_ code: Int,_ flags: Int) {
@@ -60,9 +60,13 @@ final class Hotkeys {
             register(3,"⇧" + prefs.cycle.rawValue,kVK_Tab,prefs.cycle.flags | shiftKey)
         }
         if access && prefs.rescue { register(4,"⌃⌥R",kVK_ANSI_R,controlKey | optionKey) }
-        if access, let map = prefs.commands, map.enabled {
+        let map = prefs.map
+        if access && map.enabled {
             for (index,command) in ([DeckCommand.gesture] + DeckCommand.all(library)).enumerated() {
                 guard let key = map.keys[command], key.valid else { continue }
+                // Leave the key to the front app while a number has no app.
+                if case .favorite(let number) = command, prefs.slots?[number] == nil { continue }
+                if yielding && map.isDefaultPlacement(command) { continue }
                 let id = 100 + index
                 register(id,key.label,key.code,key.modifiers)
                 if registered[id] != nil { custom[id] = command }
@@ -117,7 +121,7 @@ extension DeckModel {
         }
         guard page == .deck else { return false }
         if quick?.waiting == true { hold = false }
-        if !cmd && modifiers.contains(.option), let index = KeyChord.numbers.firstIndex(of:k) {
+        if !cmd && modifiers.contains(.option) && !modifiers.contains(.control), let index = KeyChord.numbers.firstIndex(of:k) {
             if !e.isARepeat { executeDirect(.favorite(index+1)) }
             return true
         }

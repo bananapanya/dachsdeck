@@ -84,8 +84,7 @@ extension DachsDeck {
 
     func checkCommands(_ check:(Bool,String) -> Void) {
         let map = CommandMap()
-        check(!map.enabled && map.keys.count == 5 && Set(map.keys.values).count == 5,"opt-in defaults")
-        check(DeckCommand.tiling.allSatisfy { map.keys[$0] == nil },"leave native tiling shortcuts to macOS by default")
+        check(map.enabled && map.keys.count == 15 && Set(map.keys.values).count == 15,"placement works out of the box")
         check(map.keys.values.allSatisfy { $0.valid && Preferences().reservedKeys[$0] == nil },"default bindings are valid")
         check(!KeyChord(kVK_ANSI_G,optionKey).valid && !KeyChord(kVK_Escape).valid,"reject single modifiers and escape")
         let origin = CGPoint(x:-400,y:250)
@@ -170,6 +169,7 @@ extension DachsDeck {
         check(Preferences.read(db) == real.prefs,"settings with gestures and workset IDs survive relaunch")
         let restored = Hotkeys()
         var options = Preferences.read(db)
+        options.commands?.enabled = true
         options.commands?.keys = [action:KeyChord(kVK_ANSI_1)]
         let failed = restored.install(access:true,prefs:options,library:[set])
         check(restored.custom.values.contains(action) || failed.contains("⌃⌥1"),"register saved workset at launch")

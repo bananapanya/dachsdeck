@@ -12,7 +12,7 @@ enum DeckTheme:String, CaseIterable, Codable {
     }
 }
 struct DeckOptions:Equatable, Codable {
-    var theme = DeckTheme.dark
+    var theme = DeckTheme.system
     var style:SwitchStyle?
     var grouping:GroupMode?
     var previews:Bool?
@@ -21,6 +21,10 @@ struct DeckOptions:Equatable, Codable {
     var suggest = false
     var linked = false
     var autoUpdate = false
+    /// Move and resize windows by dragging with ⌃⌥ held.
+    var grab = true
+    /// Keep the default placement keys even while another window manager runs.
+    var shareKeys = false
 }
 extension DeckOptions {
     init(from decoder:Decoder) throws {
@@ -35,6 +39,8 @@ extension DeckOptions {
         suggest = c.value(.suggest,or:suggest)
         linked = c.value(.linked,or:linked)
         autoUpdate = c.value(.autoUpdate,or:autoUpdate)
+        grab = c.value(.grab,or:grab)
+        shareKeys = c.value(.shareKeys,or:shareKeys)
     }
 }
 
@@ -45,9 +51,16 @@ struct FillRequest {
     let gap:CGFloat
 }
 
+/// The last tile a window received, so the same key can step to the next size or back.
+struct Placed {
+    let tile:Tile
+    let frame:CGRect
+    let before:CGRect
+}
+
 struct WindowSession {
     var aliases = [UUID:String]()
-    var favorites = [Int:UUID]()
+    var placed = [UUID:Placed]()
     var zoomed = [UUID:CGRect]()
     var minimized = [WindowItem]()
     var pair:LinkedPair?
@@ -67,20 +80,8 @@ extension DeckModel {
         if !next.linked { session.pair = nil }
     }
     func name(_ row:WindowItem) -> String { session.aliases[row.id] ?? row.title }
-    func favorite(_ row:WindowItem) -> Int? { session.favorites.first { $0.value == row.id }?.key }
-    func bookmark(_ row:WindowItem, number:Int?) {
-        session.favorites = session.favorites.filter { $0.value != row.id }
-        guard let number, (1...9).contains(number) else { return }
-        session.favorites[number] = row.id
-        let command = DeckCommand.favorite(number)
-        let binding = KeyChord(KeyChord.numbers[number-1])
-        if commands.keys[command] == nil && !commands.keys.values.contains(binding) {
-            changeCommands { $0.keys[command] = binding }
-        }
-        let key = commands.keys[command]?.label ?? "단축키 미지정"
-        feedback(commands.enabled ? "즐겨찾기 \(number) · \(key)" : "즐겨찾기 \(number) · 패널에서 ⌥\(number) · 전역 키는 설정에서 켜세요")
-    }
     func inspect(_ row:WindowItem) {
+        guard row.launch == nil else { return }
         choose(row)
         aliasID = row.id
         aliasText = session.aliases[row.id] ?? ""
@@ -205,6 +206,30 @@ extension DeckModel {
         else { run(moves) }
     }
 
+    func placement(_ row:WindowItem) -> Placed? {
+        guard let last = session.placed[row.id], WindowBridge.close(last.frame,row.bounds) else { return nil }
+        return last
+    }
+    func notePlaced(_ row:WindowItem, tile:Tile, before:CGRect, landed:CGRect) {
+        // Stepping through sizes keeps the frame from before the first one.
+        let origin = session.placed[row.id].flatMap { WindowBridge.close($0.frame,before) ? $0.before : nil } ?? before
+        session.placed[row.id] = Placed(tile:tile,frame:landed,before:origin)
+    }
+    /// Pressing the same placement key again: ½ → ⅔ → ⅓, and fill → the size before it.
+    func repeated(_ tile:Tile, _ row:WindowItem, on display:Display) -> (Tile?,CGRect) {
+        if let last = placement(row) {
+            if tile == .fill && last.tile == .fill && Display.best(for:last.before,in:screens) != nil { return (nil,last.before) }
+            for ring in [[Tile.left,.wide,.one],[.right,.wideRight,.three]] where ring[0] == tile {
+                if let i = ring.firstIndex(of:last.tile) {
+                    let next = ring[(i+1) % ring.count]
+                    return (next,next.frame(in:display.work,current:row.bounds,gap:gap))
+                }
+            }
+        }
+        let bounds = row.bounds.isEmpty ? display.defaultRect : row.bounds
+        return (tile,tile.frame(in:display.work,current:bounds,gap:gap))
+    }
+
     func placeSingle(_ move:Placement, tile:Tile?, on screen:Display) {
         var fill:FillRequest?
         if options.suggest, let other = tile?.opposite {
@@ -214,7 +239,7 @@ extension DeckModel {
             anchor.hidden = false
             fill = FillRequest(anchor:anchor,screen:screen,other:other,gap:gap)
         }
-        run([move],suggestion:fill)
+        run([move],suggestion:fill,tile:tile)
     }
     func suggest(_ request:FillRequest) {
         if !demo {

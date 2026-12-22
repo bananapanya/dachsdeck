@@ -66,6 +66,8 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let commandTab = CommandTab()
     private let outline = WindowOutline()
     private let linkedResize = LinkedResize()
+    private let drag = WindowDrag()
+    private var appWatch: NSKeyValueObservation?
     private var gestureKey: Int?
     private var item: NSStatusItem!
     private var updateDot: NSView?
@@ -143,6 +145,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         scrollFilter.failed = { [weak self] in self?.model.scrollActive = false }
         connectHotkeys()
+        connectDrag()
         model.access = WindowBridge.permitted
         install()
         let center = NSWorkspace.shared.notificationCenter
@@ -157,7 +160,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         installPanelMonitor()
         permissionsTimer = Timer.scheduledTimer(withTimeInterval:2.0,repeats:true) { [weak self] _ in
             guard let self else { return }
-            if self.waitingForPermission || self.panel.isVisible || self.model.prefs.commands?.enabled == true ||
+            if self.waitingForPermission || self.panel.isVisible || self.model.prefs.map.enabled ||
                 self.model.prefs.scroll?.enabled == true || self.model.prefs.cycle == .command ||
                 self.model.prefs.guideEnabled { self.recheck() }
             if self.model.access && !self.panel.isVisible && !self.model.demo &&
@@ -193,6 +196,23 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         keys.callback = { [weak self] id in self?.hotkey(id) }
         keys.released = { [weak self] key in self?.finishGesture(key.code) }
+    }
+    private func connectDrag() {
+        drag.allowed = { [weak self] in
+            guard let self else { return false }
+            return self.model.access && !self.model.busy && !self.model.paused && !self.model.fileDialog && !self.panel.isVisible
+        }
+        drag.previous = { [weak self] in self?.model.cache ?? [] }
+        drag.freeSize = { [weak self] row in self?.model.placement(row)?.before.size }
+        drag.gap = { [weak self] in CGFloat(self?.model.prefs.gap ?? 0) }
+        drag.finished = { [weak self] in self?.model.dragged($0) }
+        // Menu bar apps send no launch notification, so watch the list to notice other window managers.
+        appWatch = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _,_ in
+            DispatchQueue.main.async {
+                guard let self, self.model.rival != RivalManager.running() else { return }
+                self.install()
+            }
+        }
     }
     func installPanelMonitor() {
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.keyUp,.flagsChanged,.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
@@ -243,8 +263,13 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         shortcutGuide.configure()
         gesture.cancel()
         gestureKey = nil
+        let rival = RivalManager.running()
+        if model.rival != rival { model.rival = rival }
         if model.paused { keys.reset(); model.failedKeys = [] }
-        else { model.failedKeys = keys.install(access:model.access,prefs:model.prefs,library:model.savedSets) }
+        else { model.failedKeys = keys.install(access:model.access,prefs:model.prefs,library:model.savedSets,
+                                                 yielding:rival != nil && !model.keysShared) }
+        drag.stop()
+        if model.access && !model.paused && !testMode && (model.prefs.options ?? DeckOptions()).grab { _ = drag.start() }
         commandTab.stop()
         if model.prefs.cycle == .command && !model.paused && model.access && !testMode && !commandTab.start() {
             model.failedKeys.append(CycleKey.command.rawValue)
@@ -296,6 +321,9 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             default: if app.activationPolicy == .regular { model.remember(pid) }
             }
         }
+        // Helpers and agents start all the time and never add a window to the list.
+        if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+           app.activationPolicy != .regular, note.name != NSWorkspace.didTerminateApplicationNotification { return }
         scheduleScan()
     }
     private func scheduleScan() {
@@ -436,7 +464,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if model.access { model.page = .timeline }
     }
     private var menuGestures: Bool {
-        !model.paused && model.access && model.prefs.commands?.enabled == true && model.prefs.commands?.menuDrag == true
+        !model.paused && model.access && model.prefs.map.enabled && model.prefs.map.menuDrag
     }
     @objc private func togglePause() {
         model.paused.toggle()
@@ -595,8 +623,13 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hud.level = .popUpMenu
         hud.ignoresMouseEvents = true
         hud.hidesOnDeactivate = false
-        hud.contentView = NSHostingView(rootView: Text(text).font(.system(size:14,weight:.medium))
-            .foregroundStyle(Color.primary).padding(.horizontal,18).frame(height:44).background(Color.paper,in:Capsule()))
+        hud.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.transient,.ignoresCycle]
+        let view = NSHostingView(rootView: Text(text).font(.system(size:13)).lineLimit(2).multilineTextAlignment(.center)
+            .foregroundStyle(Color.primary).frame(maxWidth:460).fixedSize().padding(.horizontal,16).padding(.vertical,10)
+            .background(Color.paper,in:RoundedRectangle(cornerRadius:10))
+            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Color.line)))
+        hud.contentView = view
+        hud.setContentSize(view.fittingSize)
         if let s = Display.mouseScreen()?.visibleFrame { hud.setFrameOrigin(NSPoint(x:s.midX-hud.frame.width/2,y:s.maxY-100)) }
         hud.orderFrontRegardless()
         lastToast = hud
@@ -606,6 +639,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         shortcutGuide.stop()
         scrollFilter.stop()
         commandTab.stop()
+        drag.stop()
         gesture.cancel()
         if !testMode {
             keys.reset()

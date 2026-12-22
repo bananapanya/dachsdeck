@@ -51,6 +51,13 @@ final class DeckModel: ObservableObject {
     var automation = WindowAutomation()
     var panelVisible: () -> Bool = { false }
     private var scanningBackground = false
+    @Published var demoSlots = [Int:AppSlot]()
+    @Published var rival: String?
+    @Published var launchers = [WindowItem]()
+    var launcherScores = [UUID:Int]()
+    var catalog = [InstalledApp]()
+    var catalogDate = Date.distantPast
+    var catalogBusy = false
     init() {
         let values = testing ? Preferences() : Preferences.read(.standard)
         prefs = values
@@ -105,11 +112,11 @@ final class DeckModel: ObservableObject {
     private var history = [pid_t]()
     private var sessionUndo = [[Placement]]()
     let worker = DispatchQueue(label: "DachsDeck.window", qos: .userInitiated)
-    private var requestID = 0
+    var requestID = 0
     private var feedbackID = 0
     private var pendingDelta = 0
     private var frontPID: pid_t?
-    var current: WindowItem? { rows.first { $0.id == selected } }
+    var current: WindowItem? { rows.first { $0.id == selected } ?? launchers.first { $0.id == selected } }
     var group: [WindowItem] { marked.compactMap { id in rows.first { $0.id == id } } }
     var multiple: Bool { group.count >= 2 }
     var frontWindow: WindowItem? {
@@ -135,16 +142,22 @@ final class DeckModel: ObservableObject {
             items.removeAll { $0.id == filling.anchor.id || $0.full || $0.remembered }
         }
         let sort = order
+        let offersApps = !launchers.isEmpty && !hold && filling == nil && marked.isEmpty && scope == .all
         if query.isEmpty && sort == .recent { return groupRows(items) }
-        let ordered = items.compactMap { row -> (score: Int, key: String, row: WindowItem)? in
-            let fields = [row.app, row.title, session.aliases[row.id] ?? "", row.status(screens) ?? "", row.screen(screens)?.name ?? ""]
+        let found = items.compactMap { row -> (score: Int, key: String, row: WindowItem)? in
+            let fields = [row.app, row.title, session.aliases[row.id] ?? "", row.status(screens) ?? "", row.screen(screens)?.name ?? ""] + aliases(row)
             guard let score = Search.score(query, fields: fields) else { return nil }
             return (score, sort.key(row,screens:screens), row)
         }.sorted { a,b in
             if a.score != b.score { return a.score > b.score }
             return a.key.localizedStandardCompare(b.key) == .orderedAscending
-        }.map { $0.row }
-        return groupRows(ordered)
+        }
+        guard offersApps else { return groupRows(found.map(\.row)) }
+        // An open window wins over launching something, unless it only matched by scattered letters.
+        let apps = launchers.map { (score:launcherScores[$0.id] ?? 0,row:$0) }
+        let strong = found.filter { hit in hit.score >= 32 || !apps.contains { $0.score > hit.score } }
+        let weak = found.filter { hit in !strong.contains { $0.row.id == hit.row.id } }
+        return strong.map(\.row) + launchers + weak.map(\.row)
     }
     func candidates(_ group: Scope) -> [WindowItem] {
         switch group {
@@ -166,6 +179,7 @@ final class DeckModel: ObservableObject {
         guard query != text else { return }
         hold = false
         query = text
+        findLaunchers()
         selected = filtered.first?.id
         destination = nil
     }
@@ -201,6 +215,7 @@ final class DeckModel: ObservableObject {
         if !multiple { destination = nil }
     }
     func mark(_ item: WindowItem) {
+        guard item.launch == nil else { feedback("앱을 먼저 열어야 함께 배치할 수 있습니다"); return }
         hold = false
         filling = nil
         ratio = nil
@@ -263,6 +278,7 @@ final class DeckModel: ObservableObject {
         marked = []
         destination = nil
         query = ""
+        launchers = []
         message = ""
         selected = nil
         loading = false
@@ -290,6 +306,7 @@ final class DeckModel: ObservableObject {
             demoBackup = nil
             demoRules = WindowRules()
             demoExcluded = []
+            demoSlots = Demo.slots
             screens = Demo.screens
             mouseScreenID = screens.first?.id
             rows = Demo.items()
@@ -298,6 +315,7 @@ final class DeckModel: ObservableObject {
             undoStack = []
         } else if access {
             page = .deck
+            loadCatalog()
             screens = Display.connected
             let number = Display.mouseScreen()?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
             mouseScreenID = number?.uint32Value
@@ -429,15 +447,14 @@ final class DeckModel: ObservableObject {
         else if !marked.isEmpty { clearGroup() }
         else { cancel() }
     }
-    func toggleGap() {
-        let steps: [CGFloat] = [0,4,8,12,16]
-        gap = steps[((steps.firstIndex(of:gap) ?? 0)+1) % steps.count]
-        if demo { return }
-        setPreference(\.gap,Int(gap))
+    func setGap(_ value: Int) {
+        gap = CGFloat(value)
+        if !demo { setPreference(\.gap,value) }
     }
     func activate() {
         if multiple { placeGroup(); return }
         guard let row = current else { return }
+        if row.launch != nil { openApp(row); return }
         if let filling { completeFill(filling,with:row); return }
         let needsRescue = row.lost(screens)
         let moving = destination != nil && destination != row.screen(screens)?.id
@@ -445,6 +462,7 @@ final class DeckModel: ObservableObject {
         run([Placement(window: row, target: row.bounds)], focusOnly: true)
     }
     func bringHere(_ row: WindowItem) {
+        if row.launch != nil { openApp(row,tile:.center); return }
         guard !row.full else { feedback("전체 화면을 종료한 다음 가져오세요"); return }
         clearGroup()
         choose(row)
@@ -452,14 +470,21 @@ final class DeckModel: ObservableObject {
         arrange(.center)
     }
     func transfer() {
-        guard let s = targetDisplay, let row = current else { return }
+        guard let s = targetDisplay, let row = current, row.launch == nil else { return }
         let rect = row.bounds.isEmpty ? s.defaultRect : s.transfer(row.bounds, from: row.screen(screens))
         run([Placement(window: row, target: rect)])
     }
     func arrange(_ t: Tile) {
         guard !multiple, let row = current, let screen = targetDisplay else { return }
+        if row.launch != nil { openApp(row,tile:t); return }
         let rect = t.frame(in: screen.work, current: row.bounds.isEmpty ? screen.defaultRect : row.bounds, gap: gap)
         placeSingle(Placement(window:row,target:rect),tile:t,on:screen)
+    }
+    /// Any rectangle drawn on the screen map, as a fraction of the usable area.
+    func arrange(unit: CGRect) {
+        guard !multiple, let row = current, let screen = targetDisplay else { return }
+        guard row.launch == nil else { feedback("앱을 먼저 여세요"); return }
+        placeSingle(Placement(window:row,target:Tile.frame(unit,in:screen.work,gap:gap)),tile:nil,on:screen)
     }
     func placeGroup() {
         run(groupMoves)
@@ -476,7 +501,7 @@ final class DeckModel: ObservableObject {
         run(actions, reverting: true)
     }
     func run(_ actions: [Placement], focusOnly: Bool = false, reverting: Bool = false, exchange: Bool = false,
-             automatic: [Display]? = nil, suggestion:FillRequest? = nil, partner:WindowItem? = nil) {
+             automatic: [Display]? = nil, suggestion:FillRequest? = nil, partner:WindowItem? = nil, tile:Tile? = nil) {
         guard !busy, !actions.isEmpty else { return }
         if !focusOnly && !reverting && actions.contains(where: { $0.window.full }) {
             feedback("전체 화면을 종료한 다음 배치하세요"); return
@@ -496,7 +521,7 @@ final class DeckModel: ObservableObject {
                 old.append(Placement(window: row, target: row.bounds))
                 for j in rows.indices where rows[j].pid == row.pid { rows[j].hidden = false }
                 rows[i].minimized = false
-                if !focusOnly { rows[i].bounds = action.target }
+                if !focusOnly { rows[i].bounds = action.target; settle(action.window,tile,landed:action.target) }
             }
             if reverting { undoStack.removeLast() }
             else if !focusOnly { undoStack.append(old) }
@@ -521,11 +546,13 @@ final class DeckModel: ObservableObject {
                 guard let self else { return }
                 self.busy = false
                 guard self.access else { return }
+                if !focusOnly {
+                    for action in actions { self.settle(action.window,tile,landed:result.landed[action.window.id]) }
+                }
                 if reverting {
                     _ = self.undoStack.popLast()
                 } else if !result.previous.isEmpty {
-                    self.undoStack.append(result.previous)
-                    if self.undoStack.count > 12 { self.undoStack.removeFirst() }
+                    self.remember(result.previous)
                 }
                 if let error = result.errors.first { self.toast(error) }
                 else if result.adjusted > 0 { self.toast("앱의 크기 제한에 맞춰 배치됨") }
@@ -541,6 +568,14 @@ final class DeckModel: ObservableObject {
             }
         }
     }
+    private func settle(_ row:WindowItem, _ tile:Tile?, landed:CGRect?) {
+        if let tile, let landed { notePlaced(row,tile:tile,before:row.bounds,landed:landed) }
+        else { session.placed[row.id] = nil }
+    }
+    func remember(_ changes:[Placement]) {
+        undoStack.append(changes)
+        if undoStack.count > 12 { undoStack.removeFirst() }
+    }
     func changeSpace(_ direction: Int) {
         if demo { feedback("예시 모드에서는 데스크탑 전환 불가"); return }
         cancel()
@@ -549,6 +584,8 @@ final class DeckModel: ObservableObject {
 }
 
 enum Demo {
+    static let slots = [1:AppSlot(bundle:"demo.Safari",name:"Safari"),2:AppSlot(bundle:"demo.Visual Studio Code",name:"Visual Studio Code"),
+                        3:AppSlot(bundle:"demo.터미널",name:"터미널")]
     static let screens = [
         Display(id: 1, name: "MacBook Pro", frame: CGRect(x: 0, y: 0, width: 1600, height: 1000), work: CGRect(x: 0, y: 30, width: 1600, height: 940)),
         Display(id: 2, name: "Studio Display", frame: CGRect(x: -1920, y: 0, width: 1920, height: 1080), work: CGRect(x: -1920, y: 25, width: 1920, height: 1030))
@@ -581,6 +618,7 @@ extension DeckModel {
     func executeDirect(_ command:DeckCommand) {
         guard !busy else { return }
         hold = false
+        if case .favorite(let number) = command { openSlot(number); return }
         if command == .undo {
             if !demo { screens = Display.connected }
             if undoStack.isEmpty { commandNotice("되돌릴 배치 없음") } else { undo() }
@@ -634,12 +672,6 @@ extension DeckModel {
             guard let item = library.first(where:{ $0.id == id }) else { commandNotice("저장한 배치를 확인하세요"); return }
             applySet(item,windows:windows)
             return
-        case .favorite(let number):
-            guard let row = windows.first(where:{ $0.id == session.favorites[number] }) else {
-                commandNotice("즐겨찾기에 창을 먼저 등록하세요"); return
-            }
-            run([Placement(window:row,target:row.bounds)],focusOnly:true)
-            return
         case .gather: gather(windows); return
         case .concentrate:
             toggleFocus((demo || panelVisible()) && !marked.isEmpty ? group : [focused].compactMap { $0 },windows:windows)
@@ -648,6 +680,10 @@ extension DeckModel {
         }
         guard let row = focused else { commandNotice("현재 창을 확인할 수 없습니다"); return }
         guard !row.full else { commandNotice("전체 화면을 먼저 종료하세요"); return }
+        if row.launch != nil {
+            if case .tile(let tile) = command { openApp(row,tile:tile) } else { commandNotice("앱을 먼저 여세요") }
+            return
+        }
         guard demo || panelVisible() || row.canAutoPlace else { commandNotice("선택할 수 있는 일반 창 없음"); return }
         let previous = windows.first {
             $0.id != row.id && $0.canAutoPlace && !$0.lost(screens) && (demo || $0.rank < 100000) && !excludedFromSwitch($0)
@@ -663,7 +699,8 @@ extension DeckModel {
             run([Placement(window:next,target:next.bounds)],focusOnly:true)
         case .zoom: zoom(row,on:display)
         case .tile(let tile):
-            placeSingle(Placement(window:row,target:tile.frame(in:display.work,current:bounds,gap:gap)),tile:tile,on:display)
+            let (next,target) = repeated(tile,row,on:display)
+            placeSingle(Placement(window:row,target:target),tile:next,on:display)
         case .here:
             guard let pointer else { commandNotice("포인터가 있는 화면을 찾을 수 없습니다"); return }
             run([Placement(window:row,target:Tile.center.frame(in:pointer.work,current:bounds))])

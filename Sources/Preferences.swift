@@ -36,6 +36,13 @@ struct Preferences: Equatable, Codable {
     var inputBackup: InputSettings?
     var rules: WindowRules?
     var order: WindowOrder? // Older preferences decode without a sort choice.
+    var slots: [Int:AppSlot]?
+    var map: CommandMap {
+        if let commands { return commands }
+        var value = CommandMap()
+        value.yield(to:InputSettings(search:search,rescue:rescue).basicKeys)
+        return value
+    }
     static let key = "preferences.v2"
     static func read(_ db: UserDefaults) -> Self {
         if let data = db.data(forKey:key) {
@@ -74,6 +81,11 @@ extension Preferences {
         inputBackup = c.optional(.inputBackup)
         rules = c.optional(.rules)
         order = c.optional(.order)
+        slots = c.optional(.slots)
+        if var saved = commands {
+            saved.adoptPlacementKeys(inputs.basicKeys)
+            commands = saved
+        }
     }
 }
 
@@ -159,6 +171,8 @@ extension DeckModel {
         let old = prefs
         var next = old
         next[keyPath:field] = value
+        let basics = next.inputs.basicKeys
+        next.commands?.yield(to:basics)
         if let (key,owner) = next.inputs.basicCollision, old.inputs.basicCollision?.0 != key {
             feedback("\(key.label) · ‘\(owner.title(library))’의 연결을 먼저 해제하세요.")
             return
@@ -169,7 +183,8 @@ extension DeckModel {
         if !testing { prefs.write(.standard) }
         if old.options != prefs.options { appearanceChanged() }
         if old.search != prefs.search || old.cycle != prefs.cycle || old.rescue != prefs.rescue ||
-            old.guideEnabled != prefs.guideEnabled || old.commands != prefs.commands { syncHotkeys() }
+            old.guideEnabled != prefs.guideEnabled || old.commands != prefs.commands || old.slots != prefs.slots ||
+            old.options?.grab != prefs.options?.grab || old.options?.shareKeys != prefs.options?.shareKeys { syncHotkeys() }
         else if old.scroll != prefs.scroll { syncScroll() }
     }
 }
@@ -272,62 +287,35 @@ private struct GeneralSettings:View {
     private func option<T>(_ key:WritableKeyPath<DeckOptions,T>) -> Binding<T> {
         Binding(get:{ model.options[keyPath:key] },set:{ model.configure(key,$0) })
     }
+    private func toggle(_ title:String,_ note:String = "",_ value:Binding<Bool>) -> some View {
+        Toggle(isOn:value) {
+            Text(title)
+            if !note.isEmpty { Text(note).font(.system(size:11.5)).foregroundStyle(.secondary) }
+        }
+    }
     var body:some View {
-        HStack(alignment:.top,spacing:32) {
-            VStack(alignment:.leading,spacing:0) {
-                heading("power","시작")
-                Group {
-                    row("로그인 시 자동 실행",model.login == .approval || model.login == .unavailable ? model.login.explanation : "") {
-                        Toggle("로그인 시 자동 실행",isOn:Binding(get:{ model.login.requested },set:model.updateLogin))
-                            .labelsHidden().toggleStyle(.switch).disabled(model.loginBusy)
-                    }
-                    row("시작 시 창 목록 숨기기") {
-                        Toggle("시작 시 창 목록 숨기기",isOn:bind(\.quiet)).labelsHidden().toggleStyle(.switch)
-                    }
-                    Button("로그인 항목 설정…",action:model.openLoginSettings).padding(.top,12)
-                    if !model.loginError.isEmpty {
-                        Text(model.loginError).font(.system(size:12)).lineLimit(2).foregroundStyle(Color.warm).padding(.top,8)
-                    }
+        Form {
+            Section("창 옮기기와 배치") {
+                toggle("⌃⌥를 누른 채 드래그해 창 옮기기","창 안 아무 곳이나 잡으면 됩니다. 화면 끝에 놓으면 그 자리에 맞추고, 오른쪽 버튼은 크기를 조절합니다.",option(\.grab))
+                Picker("창 사이 간격",selection:bind(\.gap)) {
+                    ForEach([0,4,8,12,16],id:\.self) { Text($0 == 0 ? "없음" : "\($0) pt").tag($0) }
                 }.disabled(model.demo)
-                heading("circle.lefthalf.filled","화면 모드").padding(.top,28)
+                toggle("절반에 배치한 뒤 반대쪽 창 고르기","",option(\.suggest))
+                toggle("나란히 놓은 두 창의 경계 함께 움직이기","",option(\.linked))
+            }
+            Section("창 목록") {
+                toggle("한 번 클릭으로 창 전환","",bind(\.singleClick)).disabled(model.demo)
                 Picker("화면 모드",selection:option(\.theme)) {
                     ForEach(DeckTheme.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                }.labelsHidden().pickerStyle(.segmented).padding(.top,10)
-            }
-            Color.line.frame(width:1)
-            VStack(alignment:.leading,spacing:0) {
-                heading("rectangle.split.2x1","창 선택과 배치")
-                row("한 번 클릭으로 창 전환") {
-                    Toggle("한 번 클릭으로 창 전환",isOn:bind(\.singleClick)).labelsHidden().toggleStyle(.switch)
-                }.disabled(model.demo)
-                row("창 사이 간격") {
-                    Picker("창 사이 간격",selection:bind(\.gap)) {
-                        ForEach([0,4,8,12,16],id:\.self) { Text($0 == 0 ? "없음" : "\($0) pt").tag($0) }
-                    }.labelsHidden().frame(width:108)
-                }.disabled(model.demo)
-                row("빈 공간 채우기","절반에 배치한 뒤 반대쪽 창 선택") {
-                    Toggle("빈 공간 채우기",isOn:option(\.suggest)).labelsHidden().toggleStyle(.switch)
-                }
-                row("두 창 크기 함께 조절","맞닿은 경계를 드래그해 비율 조절") {
-                    Toggle("두 창 크기 함께 조절",isOn:option(\.linked)).labelsHidden().toggleStyle(.switch)
                 }
             }
-        }.padding(.horizontal,32).padding(.vertical,32)
-    }
-    func heading(_ symbol: String,_ name: String) -> some View {
-        Label(name,systemImage:symbol).font(.system(size:15,weight:.semibold)).foregroundStyle(Color.primary).padding(.bottom,6)
-    }
-    func row<Content: View>(_ title: String,_ subtitle: String = "",@ViewBuilder _ control: () -> Content) -> some View {
-        VStack(spacing:0) {
-            HStack(spacing:8) {
-                VStack(alignment:.leading,spacing:5) {
-                    Text(title).font(.system(size:14,weight:.medium))
-                    if !subtitle.isEmpty { Text(subtitle).font(.system(size:12)).foregroundStyle(Color.muted).lineLimit(2).fixedSize(horizontal:false,vertical:true) }
-                }
-                Spacer(minLength:0)
-                control().controlSize(.small)
-            }.frame(height:65)
-            Color.line.frame(height:1)
-        }
+            Section("시작") {
+                toggle("로그인 시 자동 실행",model.login == .approval || model.login == .unavailable ? model.login.explanation : "",
+                       Binding(get:{ model.login.requested },set:model.updateLogin)).disabled(model.loginBusy)
+                toggle("시작 시 창 목록 숨기기","",bind(\.quiet))
+                LabeledContent("로그인 항목") { Button("시스템 설정 열기…",action:model.openLoginSettings) }
+                if !model.loginError.isEmpty { Text(model.loginError).foregroundStyle(Color.warm) }
+            }.disabled(model.demo)
+        }.formStyle(.grouped).scrollContentBackground(.hidden).controlSize(.small).frame(maxWidth:680)
     }
 }

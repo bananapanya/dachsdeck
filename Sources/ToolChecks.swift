@@ -112,7 +112,7 @@ extension DachsDeck {
         let legacy = Data(#"{"gap":8,"cycle":"renamed","options":{"linked":true,"theme":"renamed"},"rules":{"apps":{"a":{"id":"a","name":"A","excluded":true,"tile":"renamed"},"b":{"id":"b"}}}}"#.utf8)
         let old = try? JSONDecoder().decode(Preferences.self,from:legacy)
         check(old?.gap == 8 && old?.cycle == .option && old?.options?.linked == true && old?.options?.outline == true
-              && old?.options?.theme == .dark && old?.rules?.apps.keys.sorted() == ["a"] && old?.rules?.apps["a"]?.excluded == true,
+              && old?.options?.theme == .system && old?.rules?.apps.keys.sorted() == ["a"] && old?.rules?.apps["a"]?.excluded == true,
               "unknown or missing fields keep the other settings")
         let suite = "com.bananapanya.dachsdeck.check.\(UUID().uuidString)"
         if let db = UserDefaults(suiteName:suite) {

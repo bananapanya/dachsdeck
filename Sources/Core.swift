@@ -136,7 +136,8 @@ enum Search {
     }
 
     // Each search term may match a different field. Preserve recency for equal scores.
-    static func score(_ query: String, fields: [String]) -> Int? {
+    // `loose` also accepts scattered letters, as in "sf" for Safari.
+    static func score(_ query: String, fields: [String], loose: Bool = true) -> Int? {
         let terms = query.split(whereSeparator: { $0.isWhitespace }).map { normalize(String($0)) }
         if terms.isEmpty { return 0 }
         let keys = fields.map { normalize($0) }.filter { !$0.isEmpty }
@@ -152,7 +153,8 @@ enum Search {
                 else if physical.count >= 2 && (physical != term || !key.utf8.allSatisfy({ $0 < 128 })) && keyboard(key).contains(physical) {
                     best = max(best, 32)
                 }
-                else if term.count > 1 && term.allSatisfy({ $0.isASCII && $0.isLetter }) {
+                // Almost any long title contains two given letters in order. Keep this for short names.
+                else if loose && key.count <= 24 && term.count > 1 && term.allSatisfy({ $0.isASCII && $0.isLetter }) {
                     var rest = term[...]
                     for c in key where rest.first == c { rest = rest.dropFirst() }
                     if rest.isEmpty { best = max(best, 15) }

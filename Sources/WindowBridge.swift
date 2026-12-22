@@ -41,6 +41,8 @@ struct WindowItem: Identifiable {
     var rank = Int.max
     var main = false
     var bundleID: String? = nil
+    /// Set only for an installed app offered by search. It has no window, process or bounds yet.
+    var launch: URL? = nil
     /// The title is a generated name such as "앱 · 창 2", which follows z-order rather than the window.
     var untitled = false
 
@@ -88,6 +90,8 @@ struct ActionReport {
     var previous = [Placement]()
     var adjusted = 0
     var activated = false
+    /// Frames the windows really ended up with. Apps may round a size to their own grid.
+    var landed = [UUID:CGRect]()
 }
 
 // This bridge never captures screen pixels. AX supplies titles and states. CG supplies only z-order and bounds.
@@ -244,6 +248,27 @@ enum WindowBridge {
     static func flag(_ node: AXUIElement, _ attr: String, _ value: Bool) -> Bool {
         AXUIElementSetAttributeValue(node, attr as CFString, value ? kCFBooleanTrue : kCFBooleanFalse) == .success
     }
+    /// True when raising the window would change nothing, so a shortcut can skip activation and its delays.
+    private static func isFocused(_ row: WindowItem) -> Bool {
+        guard let node = row.ax, !row.minimized, !row.hidden, !row.remembered,
+              DispatchQueue.main.sync(execute:{ NSWorkspace.shared.frontmostApplication?.processIdentifier }) == row.pid,
+              let focused = focusedWindow(row.pid) else { return false }
+        return CFEqual(focused,node)
+    }
+    /// The topmost ordinary window under a point in Accessibility coordinates.
+    static func row(at point: CGPoint, apps: [AppInfo], previous: [WindowItem]) -> WindowItem? {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String:Any]] ?? []
+        for entry in list where entry[kCGWindowLayer as String] as? Int == 0 {
+            guard let dict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation:dict), bounds.contains(point),
+                  entry[kCGWindowAlpha as String] as? Double != 0,
+                  let pid = entry[kCGWindowOwnerPID as String] as? pid_t else { continue }
+            // Never reach through a window that belongs to an app we cannot control.
+            guard let app = apps.first(where:{ $0.pid == pid }) else { return nil }
+            return windows(app,old:previous.filter { $0.pid == pid }).first { !$0.remembered && close($0.bounds,bounds) }
+        }
+        return nil
+    }
     private static func bringForward(_ row: WindowItem, delay: Bool) -> String? {
         guard let w = row.ax, let app = NSRunningApplication(processIdentifier: row.pid), !app.isTerminated,
               value(w, kAXRoleAttribute) != nil else { return "창이 닫혔습니다" }
@@ -267,7 +292,44 @@ enum WindowBridge {
         if mini && (value(w, kAXMinimizedAttribute) as? Bool) == true { return "최소화가 유지되고 있습니다" }
         return nil
     }
+    /// Reads the frame until it matches, stops changing or time runs out. Most apps match on the first read.
+    private static func settled(_ node: AXUIElement, _ target: CGRect, from start: CGRect?) -> CGRect? {
+        let begin = ProcessInfo.processInfo.systemUptime
+        var last = frame(node), since = begin
+        while let now = last, !close(now,target) {
+            Thread.sleep(forTimeInterval:0.008)
+            let time = ProcessInfo.processInfo.systemUptime
+            guard let next = frame(node) else { return now }
+            if next != now { since = time }
+            last = next
+            // A window that has not reacted at all may still be busy, so give it longer.
+            let reacted = start.map { !close($0,next) } ?? true
+            if time-since > (reacted ? 0.06 : 0.16) || time-begin > 0.4 { break }
+        }
+        return last
+    }
+    /// Assistive tools can leave this flag on. It makes some apps animate or ignore frame changes.
+    private static func withoutEnhancedUI<T>(_ node: AXUIElement, _ body: () -> T) -> T {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(node,&pid) == .success else { return body() }
+        let app = AXUIElementCreateApplication(pid), key = "AXEnhancedUserInterface"
+        AXUIElementSetMessagingTimeout(app,0.1)
+        guard value(app,key) as? Bool == true, flag(app,key,false) else { return body() }
+        defer { _ = flag(app,key,true) }
+        return body()
+    }
     static func setFrame(_ node: AXUIElement, target: CGRect) -> CGRect? {
+        withoutEnhancedUI(node) { applyFrame(node,target:target) }
+    }
+    /// One write without waiting, for positions that are replaced many times a second.
+    static func nudge(_ node: AXUIElement, to target: CGRect, resize: Bool) {
+        var origin = target.origin, size = target.size
+        if let p = AXValueCreate(.cgPoint,&origin) { _ = AXUIElementSetAttributeValue(node,kAXPositionAttribute as CFString,p) }
+        if resize, let s = AXValueCreate(.cgSize,&size) { _ = AXUIElementSetAttributeValue(node,kAXSizeAttribute as CFString,s) }
+    }
+    static func raise(_ row: WindowItem) -> Bool { isFocused(row) || bringForward(row,delay:false) == nil }
+    private static func applyFrame(_ node: AXUIElement, target: CGRect) -> CGRect? {
+        let start = frame(node)
         var origin = target.origin, size = target.size
         guard let p = AXValueCreate(.cgPoint, &origin), let s = AXValueCreate(.cgSize, &size) else { return nil }
         func move() { _ = AXUIElementSetAttributeValue(node, kAXPositionAttribute as CFString, p) }
@@ -277,20 +339,12 @@ enum WindowBridge {
         move()
         resize()
         move()
-        Thread.sleep(forTimeInterval: 0.055)
-        guard var actual = frame(node) else { return nil }
-        if !close(actual, target) {
-            Thread.sleep(forTimeInterval: 0.12)
-            actual = frame(node) ?? actual
-            // Some apps defer resizing while the previous live resize finishes.
-            if !close(actual,target) {
-                resize()
-                move()
-                Thread.sleep(forTimeInterval:0.055)
-                actual = frame(node) ?? actual
-            }
-        }
-        return actual
+        guard let actual = settled(node,target,from:start) else { return nil }
+        if close(actual,target) { return actual }
+        // Some apps defer resizing while the previous live resize finishes.
+        resize()
+        move()
+        return settled(node,target,from:start) ?? actual
     }
     static func close(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
         abs(lhs.minX-rhs.minX)<3 && abs(lhs.minY-rhs.minY)<3 && abs(lhs.width-rhs.width)<3 && abs(lhs.height-rhs.height)<3
@@ -318,6 +372,8 @@ enum WindowBridge {
                 }
                 guard row.canAutoPlace, let app = NSRunningApplication(processIdentifier:row.pid),
                       !app.isTerminated, !app.isHidden, (value(node,kAXMinimizedAttribute) as? Bool) != true else { continue }
+            } else if actions.count == 1 && isFocused(row) {
+                report.activated = true
             } else {
                 if let error = bringForward(row, delay: !focusOnly) { report.errors.append(label+error); continue }
                 report.activated = true
@@ -330,16 +386,17 @@ enum WindowBridge {
             guard let before = frame(node) else { report.errors.append(label+"위치를 읽을 수 없습니다"); continue }
             if quiet && !close(before,row.bounds) { continue }
             let target = action.target
-            guard !close(before, target) else { continue }
+            guard !close(before, target) else { report.landed[row.id] = before; continue }
             report.previous.insert(Placement(window: row, target: before), at: 0)
             guard let after = setFrame(node, target: target) else { report.errors.append(label+"배치를 확인할 수 없습니다"); continue }
+            report.landed[row.id] = after
             if close(before, after) { report.errors.append(label+"이 창은 배치를 변경할 수 없습니다"); report.previous.removeFirst() }
             else if !close(after, target) {
                 // Fixed minimum window sizes can otherwise push a right or bottom tile off screen.
                 if let screen = Display.best(for: target, in: screens), screen.work.contains(target),
                    !screen.work.contains(after) {
                     let fixed = Display.fit(after.size, around: CGPoint(x:target.midX,y:target.midY), in: screen.work)
-                    _ = setFrame(node, target: fixed)
+                    report.landed[row.id] = setFrame(node, target: fixed) ?? after
                 }
                 report.adjusted += 1
             }

@@ -6,13 +6,12 @@ struct LibraryView: View {
         VStack(spacing:0) {
             HStack(spacing:11) {
                 GlyphButton(name:"chevron.left",title:"돌아가기",action:model.goBack)
-                Text("저장한 배치").font(.system(size:20,weight:.bold))
+                Text("저장한 배치").font(.system(size:16,weight:.semibold))
                 Text("\(model.library.count) / \(Shelf.capacity)").font(.system(size:12,design:.rounded)).foregroundStyle(Color.muted)
                 Spacer()
                 if model.demo { Text("예시 모드").foregroundStyle(Color.accent) }
                 if model.loading { ProgressView().controlSize(.small) }
                 else if !model.demo { GlyphButton(name:"arrow.clockwise",title:"새로고침  ⌘R",action:{ model.refresh() }) }
-                BannerIcon(size:38)
             }.padding(.horizontal,23).frame(height:67)
             Color.line.frame(height:1)
             HStack(spacing:0) {
@@ -131,8 +130,7 @@ struct NameSetView: View {
     var body: some View {
         VStack(alignment:.leading,spacing:17) {
             HStack {
-                Image(systemName:"bookmark.fill").foregroundStyle(Color.accent).font(.system(size:18))
-                Text(model.renaming ? "배치 이름 수정" : model.savingProfile ? "현재 작업 공간 저장" : "새 배치 저장").font(.system(size:21,weight:.bold))
+                Text(model.renaming ? "배치 이름 수정" : model.savingProfile ? "현재 작업 공간 저장" : "새 배치 저장").font(.system(size:16,weight:.semibold))
                 Spacer()
                 GlyphButton(name:"xmark",title:"취소",action:model.goBack)
             }
@@ -155,6 +153,6 @@ struct NameSetView: View {
                     HStack { Text("저장"); Image(systemName:"return") }.fontWeight(.bold).frame(width:102,height:35)
                 }.disabled(model.draftName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             }
-        }.frame(width:450).padding(31).background(.primary.opacity(0.035),in:RoundedRectangle(cornerRadius:17))
+        }.frame(width:450).padding(31)
     }
 }

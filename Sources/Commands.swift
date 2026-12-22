@@ -21,7 +21,7 @@ enum DeckCommand: Hashable, Codable {
         case .zoom: return "확대 / 원래 크기"
         case .gather: return "이 화면에 모두 모으기"
         case .concentrate: return "다른 창 최소화 / 복원"
-        case .favorite(let n): return "즐겨찾기 " + String(n)
+        case .favorite(let n): return "앱 \(n)번 열기"
         case .timeline: return "배치 기록"
         case .gesture: return "방향 제스처"
         case .panel: return "창 검색"
@@ -108,16 +108,43 @@ enum PointerDirection: Int, Codable, CaseIterable {
 }
 
 struct CommandMap: Equatable, Codable {
-    var enabled = false
+    static let current = 2
+    var enabled = true
     var menuDrag = true
     var keys: [DeckCommand:KeyChord] = [
         .gesture:KeyChord(kVK_ANSI_G), .nextDisplay:KeyChord(kVK_ANSI_M),
         .undo:KeyChord(kVK_ANSI_Z), .swap:KeyChord(kVK_ANSI_X), .library:KeyChord(kVK_ANSI_B)
-    ]
+    ].merging(placementKeys) { a,_ in a }
     var directions: [PointerDirection:DeckCommand] = [
         .left:.tile(.left), .right:.tile(.right), .up:.tile(.fill), .down:.tile(.center),
         .upperLeft:.previousDisplay, .upperRight:.nextDisplay, .lowerLeft:.undo, .lowerRight:.pair
     ]
+    var revision = CommandMap.current
+    // The keys Rectangle and Magnet users already know. macOS tiles with fn⌃ instead, so these are free.
+    static let placementKeys: [DeckCommand:KeyChord] = [
+        .tile(.left):KeyChord(kVK_LeftArrow), .tile(.right):KeyChord(kVK_RightArrow),
+        .tile(.top):KeyChord(kVK_UpArrow), .tile(.bottom):KeyChord(kVK_DownArrow),
+        .tile(.fill):KeyChord(kVK_Return), .tile(.center):KeyChord(kVK_ANSI_C),
+        .tile(.topLeft):KeyChord(kVK_ANSI_U), .tile(.topRight):KeyChord(kVK_ANSI_I),
+        .tile(.bottomLeft):KeyChord(kVK_ANSI_J), .tile(.bottomRight):KeyChord(kVK_ANSI_K)
+    ]
+    func isDefaultPlacement(_ command:DeckCommand) -> Bool {
+        keys[command] != nil && keys[command] == Self.placementKeys[command]
+    }
+    /// Settings saved before placement keys existed gain them, except where a key is already taken.
+    mutating func adoptPlacementKeys(_ reserved:[KeyChord]) {
+        guard revision < Self.current else { return }
+        revision = Self.current
+        for (command,key) in Self.placementKeys where keys[command] == nil && !keys.values.contains(key) && !reserved.contains(key) {
+            keys[command] = key
+        }
+    }
+    /// A basic key such as search takes precedence over a placement key the user never chose.
+    mutating func yield(to reserved:[KeyChord]) {
+        for command in Self.placementKeys.keys where isDefaultPlacement(command) {
+            if let key = keys[command], reserved.contains(key) { keys[command] = nil }
+        }
+    }
     mutating func remove(_ command:DeckCommand) {
         keys[command] = nil
         directions = directions.filter { $0.value != command }
@@ -131,6 +158,7 @@ extension CommandMap {
         menuDrag = c.value(.menuDrag,or:menuDrag)
         keys = c.value(.keys,or:keys)
         directions = c.value(.directions,or:directions)
+        revision = c.value(.revision,or:1)
     }
 }
 

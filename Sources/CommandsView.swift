@@ -27,7 +27,7 @@ struct CommandsView: View {
                 }
                 Spacer()
                 if tab != .mac {
-                    let title = isScroll ? "기기별 설정 사용" : "추가 단축키와 제스처"
+                    let title = isScroll ? "기기별 설정 사용" : "배치 단축키와 제스처"
                     Toggle(title,isOn:Binding(get:{ isScroll ? model.scroll.enabled : map.enabled },set:{ on in
                         resetting = nil
                         if isScroll { model.changeInputs { $0.scroll.enabled = on } }
@@ -100,7 +100,7 @@ struct CommandsView: View {
         if isScroll { return "끄면 macOS 스크롤 설정으로 돌아갑니다." }
         if !model.failedKeys.isEmpty { return "등록 실패  " + model.failedKeys.joined(separator:"  ") }
         if !model.access { return "손쉬운 사용 권한 필요" }
-        if !map.enabled { return "추가 단축키와 제스처 꺼짐" }
+        if !map.enabled { return "배치 단축키와 제스처 꺼짐" }
         return ""
     }
 
@@ -109,6 +109,7 @@ struct CommandsView: View {
             VStack(alignment:.leading,spacing:14) {
                 let all = [DeckCommand.gesture] + DeckCommand.all(model.library)
                 let matches = all.filter { model.bindingMatches(query,title:$0.title(model.library),key:map.keys[$0]?.label) }
+                if let rival = model.rival, !model.demo { sharing(rival) }
                 if !basicMatches.isEmpty { basics }
                 if guideMatches { shortcutGuide }
                 if !query.isEmpty {
@@ -118,9 +119,9 @@ struct CommandsView: View {
                     }
                 } else {
                     let active = all.filter { map.keys[$0] != nil }
-                    grid("추가 단축키  ·  \(active.count)",active)
+                    grid("지정한 단축키",active)
                     grid("창 이동과 전환",([DeckCommand.gesture] + DeckCommand.movement).filter { map.keys[$0] == nil })
-                    grid("즐겨찾기",DeckCommand.favorites.filter { map.keys[$0] == nil })
+                    grid("앱 번호",DeckCommand.favorites.filter { map.keys[$0] == nil })
                     grid("창 배치",DeckCommand.tiling.filter { map.keys[$0] == nil })
                     grid("패널과 설정",DeckCommand.general.filter { map.keys[$0] == nil })
                     grid("저장한 배치 실행",model.library.map { DeckCommand.workset($0.id) }.filter { map.keys[$0] == nil })
@@ -150,10 +151,22 @@ struct CommandsView: View {
             }
         }.padding(.horizontal,14).frame(height:42).background(Color.surface,in:RoundedRectangle(cornerRadius:6))
     }
+    private func sharing(_ rival:String) -> some View {
+        HStack(spacing:12) {
+            VStack(alignment:.leading,spacing:3) {
+                Text("\(rival) 앱이 실행 중입니다").fontWeight(.medium)
+                Text(model.keysShared ? "같은 키를 두 앱이 함께 받으면 창이 두 번 움직일 수 있습니다." :
+                     "겹치지 않도록 ⌃⌥ 방향키 같은 기본 배치 키를 쉬고 있습니다. \(rival) 앱을 종료하면 바로 켜집니다.")
+                    .font(.system(size:12)).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
+            }
+            Spacer(minLength:0)
+            Toggle("그래도 사용",isOn:Binding(get:{ model.keysShared },set:{ model.configure(\.shareKeys,$0) })).toggleStyle(.switch).controlSize(.small)
+        }.padding(14).background(Color.surface,in:RoundedRectangle(cornerRadius:6))
+    }
     private var basics: some View {
         VStack(alignment:.leading,spacing:7) {
             Text("기본 단축키")
-                .font(.system(size:12.5,weight:.medium)).foregroundStyle(Color.accent)
+                .font(.system(size:12.5,weight:.semibold))
             HStack(spacing:22) {
                 if basicMatches.contains("창 검색") {
                     Picker("창 검색",selection:input(\.search)) {
@@ -181,7 +194,7 @@ struct CommandsView: View {
     private func grid(_ title:String,_ commands:[DeckCommand]) -> some View {
         if !commands.isEmpty {
             VStack(alignment:.leading,spacing:7) {
-                Text(title).foregroundStyle(Color.accent).font(.system(size:12.5,weight:.semibold))
+                Text(title).font(.system(size:12.5,weight:.semibold))
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:4) {
                     ForEach(commands,id:\.self) { cmd in
                         HStack(spacing:8) {
@@ -208,7 +221,7 @@ struct CommandsView: View {
                 model.recording = capturing ? nil : cmd
             }) {
                 Text(capturing ? "키 입력…" : key?.label ?? "지정")
-                    .font(.system(size:13,weight:.medium)).foregroundStyle(conflict ? Color.warm : capturing ? .accent : key == nil ? .muted : .primary)
+                    .font(.system(size:13,weight:.medium)).foregroundStyle(conflict ? Color.warm : model.withheld(cmd) ? Color.faint : capturing ? .accent : key == nil ? .muted : .primary)
                     .padding(.horizontal,11).frame(minWidth:84,minHeight:27)
             }
             if key != CommandMap().keys[cmd] {
@@ -256,7 +269,7 @@ struct CommandsView: View {
                         Menu {
                             Button("미지정") { assign(nil,to:direction) }
                             Divider()
-                            group("즐겨찾기",DeckCommand.favorites,direction)
+                            group("앱 번호",DeckCommand.favorites,direction)
                             group("창 배치",DeckCommand.tiling,direction)
                             group("창 이동과 전환",DeckCommand.movement,direction)
                             group("패널과 설정",DeckCommand.general,direction)

@@ -60,6 +60,8 @@ struct WindowAutomation {
     private struct Launch {
         let bundle: String
         let deadline: Date
+        /// Set when the user opened the app straight into a position.
+        var rule: AppRule?
     }
     private var positions = [UUID:Position]()
     private var away = [UUID:Position]()
@@ -68,9 +70,13 @@ struct WindowAutomation {
     private var lastSample = Date.distantPast
 
     mutating func launched(_ pid: pid_t, bundle: String, rules:WindowRules, now:Date = Date()) {
-        guard rules.apps[bundle]?.tile != nil else { return }
+        guard rules.apps[bundle]?.tile != nil, launches[pid]?.rule == nil else { return }
         launches[pid] = Launch(bundle:bundle,deadline:now.addingTimeInterval(30))
     }
+    mutating func expect(_ pid: pid_t, rule:AppRule, now:Date = Date()) {
+        launches[pid] = Launch(bundle:rule.id,deadline:now.addingTimeInterval(20),rule:rule)
+    }
+    func awaiting(_ pid: pid_t) -> Bool { launches[pid] != nil }
     mutating func terminated(_ pid: pid_t) {
         launches[pid] = nil
         positions = positions.filter { $0.value.pid != pid }
@@ -78,7 +84,7 @@ struct WindowAutomation {
     }
     mutating func rulesChanged(_ rules:WindowRules) {
         if !rules.reconnect { positions.removeAll(); away.removeAll() }
-        launches = launches.filter { rules.apps[$0.value.bundle]?.tile != nil }
+        launches = launches.filter { $0.value.rule != nil || rules.apps[$0.value.bundle]?.tile != nil }
         lastSample = .distantPast
     }
     mutating func displaysChanged(_ screens:[Display], now:Date = Date()) {
@@ -136,7 +142,7 @@ struct WindowAutomation {
         if background {
             for (pid,launch) in launches {
                 if handled.contains(pid) { launches[pid] = nil; continue }
-                guard let rule = rules.apps[launch.bundle], let tile = rule.tile else { launches[pid] = nil; continue }
+                guard let rule = launch.rule ?? rules.apps[launch.bundle], let tile = rule.tile else { launches[pid] = nil; continue }
                 let candidates = rows.filter { $0.pid == pid && $0.bundleID == launch.bundle && $0.canAutoPlace }
                 guard let row = candidates.first(where:{ $0.main }) ?? candidates.first,
                       let screen = rule.destination(for:row,screens:screens) else { continue }

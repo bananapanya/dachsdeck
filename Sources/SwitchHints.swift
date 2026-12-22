@@ -39,12 +39,9 @@ struct SwitchHints: View {
     }
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
-            HStack {
-                Image(systemName:model.switchError == nil ? model.switchCycle.symbol : "exclamationmark.circle")
-                Text(title).lineLimit(1)
-            }.font(.system(size:14,weight:.semibold))
-                .foregroundStyle(model.switchError == nil ? Color.accent : Color.warm)
-                .frame(height:42)
+            Text(title).lineLimit(1).font(.system(size:13,weight:.semibold))
+                .foregroundStyle(model.switchError == nil ? Color.primary : Color.warm)
+                .frame(height:40)
             Color.line.frame(height:1)
             hint("←  →","절반 · 다시 누르면 ⅔, ⅓")
             hint("↑  ↓","화면 채우기 · 가운데")

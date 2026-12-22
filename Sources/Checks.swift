@@ -10,6 +10,7 @@ extension DachsDeck {
             catch { print(error); exit(2) }
             model.show()
             panel.setFrameOrigin(NSPoint(x:-30000,y:-30000))
+            if CommandLine.arguments.contains("--dark") { panel.appearance = NSAppearance(named:.darkAqua) }
             panel.orderBack(nil)
             render(out,index:0)
             return
@@ -169,6 +170,7 @@ extension DachsDeck {
         checkCommands(check)
         checkTools(check)
         checkStage(check)
+        checkEveryday(check)
         InputChecks.scroll(check)
         InputChecks.settings(check)
         MenuShortcuts.check(check)
@@ -194,7 +196,7 @@ extension DachsDeck {
     }
     private func render(_ folder: URL, index: Int) {
         let names = ["Welcome","DachsDeck","Group","Guide","SwitchSettings","Worksets","Rescue","QuickSwitch","Swap","Rules","Pair","Shortcuts","Gestures","Scroll","MacKeys","Advanced","Inspector","Ratio","Timeline","Light","Fill","Profile","Overview","Aero","Strip","Single","Icons","List","Grouped","Settings"]
-        DispatchQueue.main.asyncAfter(deadline:.now()+0.45) {
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.25) {
             guard let view = self.panel.contentView else { exit(2) }
             self.savePreview(view,to:folder.appendingPathComponent(names[index]+".png"))
             switch index {
@@ -298,6 +300,7 @@ extension DachsDeck {
                 if index == 27 { m.setGrouping(.apps) }
                 self.panel.setContentSize(style.size(in:CGSize(width:1100,height:690),count:m.filtered.count))
             case 28:
+                self.panel.appearance = NSAppearance(named:.aqua)
                 self.model.openSettings()
                 self.model.settingsTab = .general
                 self.panel.setContentSize(NSSize(width:RootView.width,height:RootView.height))

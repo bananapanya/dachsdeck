@@ -39,6 +39,10 @@ struct LocalAX {
                     print("FAIL: move/resize",before,goal,after as Any); exit(2)
                 }
                 print("AX position + size: OK")
+                let dragged = after.offsetBy(dx:-6,dy:9)
+                WindowBridge.nudge(node,to:dragged,resize:false)
+                guard let now = WindowBridge.frame(node), WindowBridge.close(now,dragged) else { print("FAIL: drag step"); exit(2) }
+                print("AX drag step: OK")
                 guard WindowBridge.minimize(row,to:true) else { print("FAIL: minimize");exit(3) }
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.55) {
                     let mini = WindowBridge.windows(info,old:next)

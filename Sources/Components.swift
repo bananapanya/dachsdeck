@@ -13,16 +13,17 @@ extension Color {
                            blue:CGFloat(value & 255)/255,alpha:1)
         }))
     }
-    static let accent = themed(0x005AB7,0x86C2FF)
+    // System colors follow the accent, contrast and appearance chosen in System Settings.
+    static let accent = Color(nsColor:.controlAccentColor)
     static let ink = Color.white
-    static let primaryButton = Color(hex:0x096ED7)
-    static let paper = themed(0xFFFFFF,0x242528)
-    static let chrome = themed(0xF3F5F8,0x1E1F22)
-    static let surface = themed(0xEDF0F4,0x303236)
-    static let selection = themed(0xE0EEFF,0x234567)
-    static let muted = themed(0x474B53,0xB2B2B8)
-    static let faint = themed(0x646873,0x909096)
-    static let line = Color.primary.opacity(0.12)
+    static let primaryButton = Color(nsColor:.controlAccentColor)
+    static let paper = Color(nsColor:.windowBackgroundColor)
+    static let chrome = paper
+    static let surface = Color.primary.opacity(0.05)
+    static let selection = Color(nsColor:.selectedContentBackgroundColor)
+    static let muted = Color(nsColor:.secondaryLabelColor)
+    static let faint = Color.primary.opacity(0.46)
+    static let line = Color(nsColor:.separatorColor)
     static let warm = themed(0x9D4800,0xFFBD78)
 }
 
@@ -47,16 +48,16 @@ struct PadButton<Content: View>: View {
     var body: some View {
         Button(action: perform) {
             content()
-                .foregroundStyle(primary ? Color.ink : active ? Color.accent : over ? .primary : Color.muted)
+                .foregroundStyle(primary && enabled ? Color.ink : active || over ? .primary : Color.muted)
                 .background {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(primary ? Color.primaryButton.opacity(over ? 0.84 : 1)
-                              : active ? Color.accent.opacity(0.14)
-                              : Color.primary.opacity(over ? 0.11 : solid ? 0.055 : 0.001))
+                        .fill(primary && enabled ? Color.primaryButton.opacity(over ? 0.84 : 1)
+                              : active ? Color.primary.opacity(0.13)
+                              : Color.primary.opacity(over ? 0.11 : solid || primary ? 0.055 : 0.001))
                 }.contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusable(false)
-        .onHover { over = $0 }.opacity(enabled ? 1 : 0.38)
+        .onHover { over = $0 }.opacity(enabled ? 1 : 0.5)
         .accessibilityLabel(title).help(title)
     }
 }
@@ -101,22 +102,17 @@ struct ItemIcon: View {
 
 struct KeyCap: View {
     var text: String
-    var body: some View {
-        Text(text).font(.system(size: 11, weight: .medium, design: .rounded))
-            .foregroundStyle(Color.muted).padding(.horizontal,5).frame(minWidth: 20, minHeight: 20)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Color.line))
-    }
+    var body: some View { Text(text).font(.system(size:12)).foregroundStyle(Color.muted).fixedSize() }
 }
 
 struct KeyHint: View {
     var key: String
     var name: String
     var body: some View {
-        HStack(spacing: 5) {
-            KeyCap(text: key)
-            Text(name).font(.system(size: 12)).foregroundStyle(Color.muted)
-        }
+        HStack(spacing:5) {
+            Text(key).foregroundStyle(Color.primary)
+            Text(name).foregroundStyle(Color.muted)
+        }.font(.system(size:12))
     }
 }
 
@@ -137,80 +133,87 @@ struct TileIcon: View {
     }
 }
 
-private struct MonitorCanvas: View {
-    var body: some View {
-        Canvas { context, size in
-            context.fill(Path(CGRect(origin:.zero,size:size)), with:.color(Color(hex:0x19191B)))
-            let dot = Color.white.opacity(0.14)
-            for x in stride(from:8.0,to:size.width,by:12) {
-                for y in stride(from:8.0,to:size.height,by:12) {
-                    context.fill(Path(ellipseIn:CGRect(x:x,y:y,width:1.3,height:1.3)),with:.color(dot))
-                }
-            }
-        }
-    }
-}
-
-// Preview is a projection of public AX frames. No screen recording access is needed.
+// A map of the target screen built from public AX frames. No screen recording access is needed.
 struct DesktopPreview: View {
     @ObservedObject var model: DeckModel
     var hover: Tile?
-    func projected(_ row: WindowItem, _ i: Int, _ screen: Display, _ size: CGSize) -> CGRect {
-        let area = screen.work
-        let tile = model.multiple ? (i < model.groupLayout.tiles.count ? model.groupLayout.tiles[i] : .fill) : hover
+    var region: CGRect? = nil
+    /// Reports the drawn area as a fraction of the screen. The flag is true when the drag ends.
+    var draw: ((CGRect,Bool) -> Void)? = nil
+    static let columns = 6, rows = 4
+    @LocalState private var pointing = false
+
+    private func target(_ row: WindowItem, _ screen: Display) -> CGRect {
         let now = row.bounds.isEmpty ? screen.defaultRect : row.bounds
-        let rect: CGRect
-        if let move = model.switchMoves.first(where: { $0.window.id == row.id }) { rect = move.target }
-        else if let fill = model.filling {
-            rect = row.id == fill.anchor.id ? fill.anchor.bounds : fill.other.frame(in:area,current:now,gap:fill.gap)
+        if let region { return Tile.frame(region,in:screen.work,gap:model.gap) }
+        if let move = model.switchMoves.first(where: { $0.window.id == row.id }) { return move.target }
+        if let fill = model.filling {
+            return row.id == fill.anchor.id ? fill.anchor.bounds : fill.other.frame(in:screen.work,current:now,gap:fill.gap)
         }
-        else if model.multiple, let move = model.groupMoves.first(where:{ $0.window.id == row.id }) { rect = move.target }
-        else if let tile { rect = tile.frame(in: area, current: now, gap: model.gap) }
-        else if row.screen(model.screens)?.id != screen.id { rect = screen.transfer(now, from: row.screen(model.screens)) }
-        else { rect = now }
-        let x = (rect.minX-area.minX)/area.width
-        let y = (rect.minY-area.minY)/area.height
-        let sx = (size.width-6), sy = (size.height-6)
-        return CGRect(x: 4+sx*x, y: 4+sy*y, width: max(12,sx*rect.width/area.width-2), height: max(12,sy*rect.height/area.height-2))
+        if model.multiple, let move = model.groupMoves.first(where:{ $0.window.id == row.id }) { return move.target }
+        if let hover { return hover.frame(in:screen.work,current:now,gap:model.gap) }
+        let source = row.screen(model.screens)
+        return source?.id == screen.id ? now : screen.transfer(now,from:source)
+    }
+    private func project(_ rect: CGRect, _ screen: Display, _ size: CGSize) -> CGRect {
+        let area = screen.work
+        return CGRect(x:(rect.minX-area.minX)/area.width*size.width,y:(rect.minY-area.minY)/area.height*size.height,
+                      width:max(8,rect.width/area.width*size.width),height:max(8,rect.height/area.height*size.height)).insetBy(dx:1.5,dy:1.5)
+    }
+    static func unit(from a: CGPoint, to b: CGPoint, in size: CGSize) -> CGRect {
+        func cell(_ v: CGFloat, _ length: CGFloat, _ count: Int) -> Int { min(count-1,max(0,Int(v/max(1,length)*CGFloat(count)))) }
+        let x = [cell(a.x,size.width,columns),cell(b.x,size.width,columns)].sorted()
+        let y = [cell(a.y,size.height,rows),cell(b.y,size.height,rows)].sorted()
+        return CGRect(x:CGFloat(x[0])/CGFloat(columns),y:CGFloat(y[0])/CGFloat(rows),
+                      width:CGFloat(x[1]-x[0]+1)/CGFloat(columns),height:CGFloat(y[1]-y[0]+1)/CGFloat(rows))
+    }
+    private func others(_ screen: Display, _ ids: Set<UUID>) -> [WindowItem] {
+        model.rows.reversed().filter { !ids.contains($0.id) && $0.canAutoPlace && $0.screen(model.screens)?.id == screen.id }
     }
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                MonitorCanvas()
+                Color.primary.opacity(0.07)
                 if let screen = model.targetDisplay {
-                    ForEach(Array(model.subjects.enumerated()), id: \.element.id) { index,row in
-                        let r = projected(row,index,screen,geo.size)
-                        let size = max(9, min(35,min(r.width,r.height)*0.54))
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color(hex:0x35393F))
-                                .shadow(color:.black.opacity(0.32),radius:3,y:2)
-                            if r.height > 35 && r.width > 40 {
-                                HStack(spacing: 2.5) {
-                                    ForEach(0..<3) { i in Circle().fill([Color(hex:0xFF8A82), .warm, .accent][i]).frame(width: 3.5,height: 3.5) }
-                                    Spacer()
-                                }.padding(.leading,6).frame(maxHeight: .infinity,alignment:.top).padding(.top,5)
-                            }
-                            VStack(spacing:3) {
-                                ItemIcon(row:row,size:size)
-                                if r.width > 100 && r.height > 78 {
-                                    Text(model.quick?.paired == true && model.current?.pid == model.originWindow?.pid ? row.title : row.app)
-                                        .lineLimit(1).truncationMode(.middle).font(.system(size:10,weight:.medium))
-                                        .foregroundStyle(.white.opacity(0.85)).padding(.horizontal,6)
-                                }
-                            }.offset(y:3)
-                        }
-                        .frame(width: r.width,height: r.height)
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accent.opacity(0.85),lineWidth:1))
-                        .offset(x:r.minX,y:r.minY)
+                    let subjects = model.subjects
+                    ForEach(others(screen,Set(subjects.map(\.id)))) { row in
+                        let r = project(row.bounds,screen,geo.size)
+                        RoundedRectangle(cornerRadius:3).fill(Color.paper)
+                            .overlay(RoundedRectangle(cornerRadius:3).strokeBorder(Color.primary.opacity(0.18)))
+                            .overlay(alignment:.bottomTrailing) { ItemIcon(row:row,size:min(16,r.height*0.5)).opacity(0.45).padding(4) }
+                            .frame(width:r.width,height:r.height).offset(x:r.minX,y:r.minY)
+                    }
+                    if pointing && draw != nil { grid(geo.size) }
+                    ForEach(subjects) { row in
+                        let r = project(target(row,screen),screen,geo.size)
+                        RoundedRectangle(cornerRadius:3).fill(Color.paper)
+                            .overlay(RoundedRectangle(cornerRadius:3).fill(Color.accent.opacity(0.22)))
+                            .overlay(RoundedRectangle(cornerRadius:3).strokeBorder(Color.accent,lineWidth:1.5))
+                            .overlay(ItemIcon(row:row,size:max(9,min(32,min(r.width,r.height)*0.5))))
+                            .frame(width:r.width,height:r.height).offset(x:r.minX,y:r.minY)
                     }
                 }
-            }
-        }.clipShape(RoundedRectangle(cornerRadius:7))
-            .overlay(RoundedRectangle(cornerRadius:7).strokeBorder(.white.opacity(0.25)))
+            }.contentShape(Rectangle())
+                .onHover { pointing = $0 }
+                .gesture(DragGesture(minimumDistance:3)
+                    .onChanged { draw?(Self.unit(from:$0.startLocation,to:$0.location,in:geo.size),false) }
+                    .onEnded { draw?(Self.unit(from:$0.startLocation,to:$0.location,in:geo.size),true) })
+        }.clipShape(RoundedRectangle(cornerRadius:5))
+            .overlay(RoundedRectangle(cornerRadius:5).strokeBorder(Color.primary.opacity(0.2)))
             .aspectRatio((model.targetDisplay?.work.width ?? 16) / max(1,model.targetDisplay?.work.height ?? 9),contentMode:.fit)
-            .animation(.easeOut(duration: 0.12), value: hover)
-            .accessibilityLabel("배치 미리보기")
+            .accessibilityLabel("화면 배치 미리보기")
+    }
+    private func grid(_ size: CGSize) -> some View {
+        Path { path in
+            for i in 1..<Self.columns {
+                let x = size.width*CGFloat(i)/CGFloat(Self.columns)
+                path.move(to:CGPoint(x:x,y:0)); path.addLine(to:CGPoint(x:x,y:size.height))
+            }
+            for i in 1..<Self.rows {
+                let y = size.height*CGFloat(i)/CGFloat(Self.rows)
+                path.move(to:CGPoint(x:0,y:y)); path.addLine(to:CGPoint(x:size.width,y:y))
+            }
+        }.stroke(Color.primary.opacity(0.12),lineWidth:1)
     }
 }
 
@@ -244,13 +247,13 @@ struct SearchBar: NSViewRepresentable {
         let f = FindField()
         f.isBordered = false
         f.drawsBackground = false
-        f.font = .systemFont(ofSize: 16, weight: .regular)
+        f.font = .systemFont(ofSize: 18)
         f.textColor = .labelColor
         f.usesSingleLineMode = true
         f.cell?.isScrollable = true
         f.cell?.wraps = false
         f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        f.placeholderAttributedString = NSAttributedString(string: naming ? "예) 개발, 문서 비교, 회의 준비" : "앱 이름, 창 제목, 별명 검색", attributes: [.font:NSFont.systemFont(ofSize:16), .foregroundColor:NSColor.secondaryLabelColor])
+        f.placeholderAttributedString = NSAttributedString(string: naming ? "예) 개발, 문서 비교, 회의 준비" : "창이나 앱 검색", attributes: [.font:NSFont.systemFont(ofSize:18), .foregroundColor:NSColor.placeholderTextColor])
         f.delegate = context.coordinator
         f.setAccessibilityLabel(naming ? "배치 이름" : "창 검색")
         if model.testing {
