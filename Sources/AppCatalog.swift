@@ -92,6 +92,7 @@ extension DeckModel {
                 guard let self else { return }
                 guard let app else { self.toast("‘\(row.app)’ 앱을 열지 못했습니다"); return }
                 guard let tile, let bundle = app.bundleIdentifier else { return }
+                if let reason = self.refusal(app) { self.toast(reason); return }
                 self.automation.expect(app.processIdentifier,rule:AppRule(id:bundle,name:row.app,tile:tile,
                                                                          displayKey:screen?.key,displayName:screen?.name))
                 self.followLaunch(app.processIdentifier,tries:24)

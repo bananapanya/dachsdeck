@@ -100,7 +100,7 @@ struct CommandsView: View {
         if model.paused { return "단축키와 스크롤 일시 중지됨" }
         if isScroll { return "끄면 macOS 스크롤 설정으로 돌아갑니다." }
         if !model.failedKeys.isEmpty { return "등록 실패  " + model.failedKeys.joined(separator:"  ") }
-        if !model.access { return "손쉬운 사용 권한 필요" }
+        if !model.access { return "권한 필요" }
         if !map.enabled { return "배치 단축키와 제스처 꺼짐" }
         return ""
     }
@@ -148,7 +148,7 @@ struct CommandsView: View {
                 .font(.system(size:12)).foregroundStyle(Color.muted)
             Spacer(minLength:0)
             if model.inputs.guideEnabled && !model.access && !model.demo {
-                Text("손쉬운 사용 필요").font(.system(size:12)).foregroundStyle(Color.warm)
+                Text("권한 필요").font(.system(size:12)).foregroundStyle(Color.warm)
             }
         }.padding(.horizontal,14).frame(height:42).background(Color.surface,in:RoundedRectangle(cornerRadius:6))
     }

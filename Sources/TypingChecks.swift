@@ -108,8 +108,17 @@ extension DachsDeck {
         check(!list.rows[2].hidden,"a double click opens")
         panel.orderOut(nil)
 
-        let short = Self.toastView("창 배치 완료").frame.size
-        let long = Self.toastView("‘2026년 4분기 신제품 기획안 최종 검토본 — 공유 문서’ 창의 위치를 바꿀 수 없습니다. 앱이 창 이동을 허용하지 않습니다.").frame.size
+        // The size it has on screen, which can differ from the one that was measured
+        func toast(_ text:String) -> CGSize {
+            let hud = Self.toastPanel(text)
+            hud.setFrameOrigin(NSPoint(x:-30000,y:-30000))
+            hud.orderBack(nil)
+            settle()
+            hud.orderOut(nil)
+            return hud.frame.size
+        }
+        let short = toast("창 배치 완료")
+        let long = toast("‘2026년 4분기 신제품 기획안 최종 검토본 — 공유 문서’ 창의 위치를 바꿀 수 없습니다. 앱이 창 이동을 허용하지 않습니다.")
         check(short.width < 160 && long.width <= 492 && long.height > short.height,"a long message wraps instead of being cut off")
     }
 }

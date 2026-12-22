@@ -25,6 +25,8 @@ struct DeckOptions:Equatable, Codable {
     var grab = true
     /// Keep the default placement keys even while another window manager runs.
     var shareKeys = false
+    /// Offer browser tabs in search.
+    var tabs = true
 }
 extension DeckOptions {
     init(from decoder:Decoder) throws {
@@ -41,6 +43,7 @@ extension DeckOptions {
         autoUpdate = c.value(.autoUpdate,or:autoUpdate)
         grab = c.value(.grab,or:grab)
         shareKeys = c.value(.shareKeys,or:shareKeys)
+        tabs = c.value(.tabs,or:tabs)
     }
 }
 
@@ -82,11 +85,14 @@ extension DeckModel {
     func name(_ row:WindowItem) -> String { session.aliases[row.id] ?? row.title }
     func inspect(_ row:WindowItem) {
         guard row.launch == nil else { return }
-        choose(row)
-        aliasID = row.id
-        aliasText = session.aliases[row.id] ?? ""
-        widthText = String(Int(row.bounds.width))
-        heightText = String(Int(row.bounds.height))
+        let window = holder(row)
+        // What was typed matched the tab, and may hide the window it belongs to.
+        if row.tab != nil { search("") }
+        choose(window)
+        aliasID = window.id
+        aliasText = session.aliases[window.id] ?? ""
+        widthText = String(Int(window.bounds.width))
+        heightText = String(Int(window.bounds.height))
         message = ""
         page = .inspector
     }
@@ -237,6 +243,7 @@ extension DeckModel {
             anchor.bounds = move.target
             anchor.minimized = false
             anchor.hidden = false
+            anchor.tab = nil
             fill = FillRequest(anchor:anchor,screen:screen,other:other,gap:gap)
         }
         run([move],suggestion:fill,tile:tile)

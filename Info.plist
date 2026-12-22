@@ -14,6 +14,6 @@
  <key>LSMinimumSystemVersion</key><string>14.0</string>
  <key>LSUIElement</key><true/>
  <key>NSHighResolutionCapable</key><true/>
- <key>NSAccessibilityUsageDescription</key><string>창을 검색하고 이동하거나 크기를 조절합니다. ⌘를 길게 누르면 현재 앱의 메뉴를 읽고 클릭한 명령을 실행합니다.</string>
+ <key>NSAccessibilityUsageDescription</key><string>창과 브라우저 탭을 찾아 전환하고 창을 이동하거나 크기를 조절합니다. ⌘를 길게 누르면 현재 앱의 메뉴를 읽고 클릭한 명령을 실행합니다.</string>
 </dict>
 </plist>

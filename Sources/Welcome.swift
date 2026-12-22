@@ -36,7 +36,7 @@ struct RootView: View {
 extension DeckModel {
     /// Only what works with the current settings. This page also returns when the permission is withdrawn later.
     var introHints: [(String,String)] {
-        var hints = [("창과 앱 찾기",prefs.searchHint)]
+        var hints = [(searchName + " 찾기",prefs.searchHint)]
         if prefs.cycle != .off { hints.append(("최근 창으로 전환",prefs.cycle.rawValue)) }
         if commands.enabled, let left = commands.keys[.tile(.left)], let right = commands.keys[.tile(.right)] {
             hints.append(("왼쪽, 오른쪽에 배치",left.label + "   " + right.label))
@@ -59,22 +59,42 @@ private struct Intro: View {
             Spacer()
             BannerIcon(size:88)
             Text("DachsDeck").font(.system(size:22,weight:.semibold))
-            Text("다른 앱의 창을 옮기려면 손쉬운 사용 권한이 필요합니다.")
+            Text("다른 앱의 창을 옮기려면 ‘\(model.permission.name)’ 권한이 필요합니다.")
                 .font(.system(size:13)).foregroundStyle(Color.muted).padding(.top,6)
             VStack(alignment:.leading,spacing:0) {
-                ForEach(Array(model.introHints.enumerated()),id:\.offset) { index,hint in
-                    if index > 0 { Color.line.frame(height:1) }
-                    line(hint.0,hint.1)
+                if model.permission.perApp {
+                    ForEach(Array(model.permission.steps.enumerated()),id:\.offset) { index,step in
+                        if index > 0 { Color.line.frame(height:1) }
+                        HStack(spacing:10) {
+                            Image(systemName:"\(index+1).circle.fill").foregroundStyle(Color.accent)
+                            Text(step)
+                        }.frame(height:37)
+                    }
+                } else {
+                    ForEach(Array(model.introHints.enumerated()),id:\.offset) { index,hint in
+                        if index > 0 { Color.line.frame(height:1) }
+                        line(hint.0,hint.1)
+                    }
                 }
-            }.frame(width:374).padding(.horizontal,14).padding(.vertical,3)
+            }.frame(width:model.permission.perApp ? 420 : 374).padding(.horizontal,14).padding(.vertical,3)
                 .background(.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:9))
-                .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(Color.line)).padding(.vertical,22)
+                .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(Color.line))
+                .padding(.top,22).padding(.bottom,model.permission.perApp ? 14 : 22)
+            if model.permission.perApp {
+                Text(["macOS는 이 권한으로 할 수 있는 모든 일을 경고로 보여 줍니다.",
+                      "DachsDeck은 창과 탭 전환, 창 배치, 앱 메뉴와 단축키 실행, 키·드래그·스크롤 처리에만 씁니다.",
+                      "창과 탭의 제목은 저장하거나 밖으로 보내지 않습니다.",
+                      "‘앱 선택’을 누르면 고른 앱의 창만 다룹니다.",
+                      ControlPermission.unsure + "."].joined(separator:"\n"))
+                    .font(.system(size:12)).foregroundStyle(Color.muted).multilineTextAlignment(.center).lineSpacing(2)
+                    .frame(width:560).padding(.bottom,20)
+            }
             HStack(spacing:10) {
                 PadButton("예시 창으로 연습",solid:true,action:{ model.show(preview:true) }) {
                     Text("예시 창으로 연습").frame(width:124,height:33)
                 }
-                PadButton("손쉬운 사용 설정 열기",primary:true,action:model.request) {
-                    Text("손쉬운 사용 설정 열기…").fontWeight(.medium).frame(width:175,height:33)
+                PadButton("시스템 설정 열기",primary:true,action:model.request) {
+                    Text("시스템 설정 열기…").fontWeight(.medium).frame(width:146,height:33)
                 }
             }
             Spacer()
@@ -106,7 +126,7 @@ private struct Guide: View {
             }
             HStack(alignment:.top,spacing:34) {
                 column("어디서나",[
-                    ("창과 앱 찾기",model.prefs.searchHint),("최근 창으로 전환",model.switchCycle.rawValue),
+                    (model.searchName + " 찾기",model.prefs.searchHint),("최근 창으로 전환",model.switchCycle.rawValue),
                     ("왼쪽 절반",key(.tile(.left))),("오른쪽 절반",key(.tile(.right))),("한 번 더 누르면","⅔, ⅓"),
                     ("화면 채우기, 되돌리기",key(.tile(.fill))),("가운데",key(.tile(.center))),
                     ("다음 모니터",key(.nextDisplay)),("배치 취소",key(.undo)),

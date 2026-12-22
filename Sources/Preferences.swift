@@ -265,14 +265,16 @@ struct SettingsView:View {
                 Text("등록 실패  " + model.failedKeys.joined(separator:"  ")).lineLimit(1).foregroundStyle(Color.warm)
                 Button("다시 등록",action:model.syncHotkeys)
             } else if !model.access {
-                Label("손쉬운 사용 권한 필요",systemImage:"exclamationmark.triangle").foregroundStyle(Color.warm)
+                Label("‘\(model.permission.name)’ 권한 필요",systemImage:"exclamationmark.triangle").foregroundStyle(Color.warm)
             } else if model.page == .rules {
                 KeyHint(key:"⌘ Z",name:"창 목록에서 자동 배치 되돌리기")
+            } else if model.reach.limited {
+                Label("일부 앱만 허용됨 · " + ControlPermission.unsure,systemImage:"exclamationmark.triangle").foregroundStyle(Color.warm)
             } else {
-                Label("손쉬운 사용 허용됨",systemImage:"checkmark.circle")
+                Label("권한 허용됨",systemImage:"checkmark.circle")
             }
             Spacer()
-            if !model.access && !model.demo { Button("손쉬운 사용 설정…",action:model.request) }
+            if (!model.access || model.reach.limited) && !model.demo { Button("권한 설정…",action:model.request) }
             PadButton("완료",primary:true,action:model.goBack) { Text("완료").fontWeight(.semibold).frame(width:78,height:32) }
         }.font(.system(size:12.5)).foregroundStyle(Color.muted).padding(.horizontal,24).frame(height:58).background(Color.chrome)
     }
@@ -303,6 +305,7 @@ private struct GeneralSettings:View {
                 toggle("나란히 놓은 두 창의 경계 함께 움직이기","",option(\.linked))
             }
             Section("창 목록") {
+                toggle("브라우저 탭도 검색","탭 제목은 검색할 때만 읽고 저장하지 않습니다.",option(\.tabs))
                 toggle("한 번 클릭으로 창 전환","",bind(\.singleClick)).disabled(model.demo)
                 Picker("화면 모드",selection:option(\.theme)) {
                     ForEach(DeckTheme.allCases,id:\.self) { Text($0.rawValue).tag($0) }

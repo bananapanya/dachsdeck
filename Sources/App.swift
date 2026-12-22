@@ -145,12 +145,19 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.close = { [weak self] in self?.hide() }
         model.focus = { [weak self] in DispatchQueue.main.async { self?.panel.focusSearch() } }
         model.request = { [weak self] in
-            self?.waitingForPermission = true
-            self?.hide()
+            guard let self else { return }
+            self.waitingForPermission = true
+            self.hide()
             WindowBridge.openPermissionPane()
+            if let text = self.model.permission.reminder(limited:self.model.access) { self.toast(text,seconds:30) }
         }
         model.toast = { [weak self] text in self?.toast(text) }
         model.syncHotkeys = { [weak self] in self?.install() }
+        model.reconnect = { [weak self] in
+            self?.scrollFilter.stop()
+            self?.shortcutGuide.stop()
+            self?.install()
+        }
         model.syncScroll = { [weak self] in self?.configureScrolling() }
         scrollFilter.observed = { [weak self] device in
             guard let self, self.model.page == .commands, self.model.inputTab == .scroll,
@@ -306,7 +313,10 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !prior && model.access {
             waitingForPermission = false
             if panel.isVisible { model.show() }
-            else { model.refresh(background:true); toast("손쉬운 사용 허용됨   " + model.prefs.searchHint) }
+            else {
+                model.refresh(background:true)
+                toast((ControlReach.now([]).limited ? "일부 앱만 허용됨   " : "권한 허용됨   ") + model.prefs.searchHint)
+            }
         }
     }
     @objc private func dismissGuide(_ note: Notification) { shortcutGuide.cancel() }
@@ -419,7 +429,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         line("설정 내보내기…",#selector(exportFile),in:files)
         let login = line(model.login == .approval ? "로그인 항목 승인…" : "로그인 시 자동 실행",#selector(toggleLogin))
         login.state = model.login == .approval ? .mixed : model.login == .on ? .on : .off
-        if !model.access { line("손쉬운 사용 설정…",#selector(permission)) }
+        if !model.access { line("권한 설정…",#selector(permission)) }
         if !model.failedKeys.isEmpty { line("단축키 다시 등록",#selector(retryKeys)) }
         line(model.paused ? "단축키와 스크롤 다시 켜기" : "단축키와 스크롤 일시 중지",#selector(togglePause))
         menu.addItem(.separator())
@@ -633,33 +643,34 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     /// Hugs a short message and wraps a long one, such as an error that names a window.
-    static func toastView(_ text: String) -> NSView {
+    static func toastPanel(_ text: String) -> NSPanel {
         let label = Text(text).font(.system(size:13)).lineLimit(2).multilineTextAlignment(.center)
             .foregroundStyle(Color.primary).padding(.horizontal,16).padding(.vertical,10)
             .background(Color.paper,in:RoundedRectangle(cornerRadius:10))
             .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Color.line))
         let size = NSHostingController(rootView:label).sizeThatFits(in:CGSize(width:492,height:200))
-        let view = NSHostingView(rootView:label)
-        view.frame.size = CGSize(width:size.width.rounded(.up),height:size.height.rounded(.up))
-        return view
-    }
-    func toast(_ text: String) {
-        lastToast?.orderOut(nil)
-        let hud = NSPanel(contentRect:NSRect(x:0,y:0,width:440,height:46),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-        hud.appearance = model.options.theme.appearance
+        let hud = NSPanel(contentRect:CGRect(x:0,y:0,width:size.width.rounded(.up),height:size.height.rounded(.up)),
+                          styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         hud.backgroundColor = .clear
         hud.isOpaque = false
         hud.level = .popUpMenu
         hud.ignoresMouseEvents = true
         hud.hidesOnDeactivate = false
         hud.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.transient,.ignoresCycle]
-        let view = Self.toastView(text)
-        hud.setContentSize(view.frame.size)
+        let view = NSHostingView(rootView:label)
+        // Otherwise the panel shrinks to the height of a single line and cuts the text.
+        view.sizingOptions = []
         hud.contentView = view
+        return hud
+    }
+    func toast(_ text: String, seconds: Double = 2.8) {
+        lastToast?.orderOut(nil)
+        let hud = Self.toastPanel(text)
+        hud.appearance = model.options.theme.appearance
         if let s = Display.mouseScreen()?.visibleFrame { hud.setFrameOrigin(NSPoint(x:s.midX-hud.frame.width/2,y:s.maxY-100)) }
         hud.orderFrontRegardless()
         lastToast = hud
-        DispatchQueue.main.asyncAfter(deadline:.now()+2.8) { hud.orderOut(nil) }
+        DispatchQueue.main.asyncAfter(deadline:.now()+seconds) { hud.orderOut(nil) }
     }
     func applicationWillTerminate(_ notification: Notification) {
         shortcutGuide.stop()

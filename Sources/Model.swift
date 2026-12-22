@@ -57,6 +57,14 @@ final class DeckModel: ObservableObject {
     @Published var rival: String?
     @Published var launchers = [WindowItem]()
     var launcherScores = [UUID:Int]()
+    @Published var tabHits = [BrowserTab]()
+    var tabScores = [UUID:Int]()
+    var tabs = [BrowserTab]()
+    var tabsRead = false
+    @Published var tabsLoading = false
+    var tabsID = 0
+    /// The self-check replaces this, so it never touches a real browser.
+    var readTabs: ([WindowItem],[BrowserTab]) -> (tabs:[BrowserTab],complete:Bool) = { WindowBridge.tabs($0,known:$1) }
     var catalog = [InstalledApp]()
     var catalogDate = Date.distantPast
     var catalogBusy = false
@@ -69,6 +77,8 @@ final class DeckModel: ObservableObject {
     @Published var page: Page = .welcome
     @Published var demo = false
     @Published var access = false
+    @Published var permission = ControlPermission.current
+    @Published var reach = ControlReach()
     @Published var rows = [WindowItem]()
     @Published var screens = [Display]()
     @Published var selected: UUID?
@@ -108,6 +118,8 @@ final class DeckModel: ObservableObject {
     var close: () -> Void = {}
     var focus: () -> Void = {}
     var request: () -> Void = {}
+    /// Connects every input listener anew. `syncHotkeys` leaves those that already run.
+    var reconnect: () -> Void = {}
     var syncHotkeys: () -> Void = {}
     var toast: (String) -> Void = { _ in }
     var cache = [WindowItem]()
@@ -118,19 +130,23 @@ final class DeckModel: ObservableObject {
     private var feedbackID = 0
     private var pendingDelta = 0
     private var frontPID: pid_t?
-    var current: WindowItem? { rows.first { $0.id == selected } ?? launchers.first { $0.id == selected } }
+    var current: WindowItem? {
+        rows.first { $0.id == selected } ?? launchers.first { $0.id == selected } ?? tabRows.first { $0.id == selected }
+    }
+    /// What an action applies to: the selected window, or the one that holds the selected tab.
+    var subject: WindowItem? { current.map(holder) }
     var group: [WindowItem] { marked.compactMap { id in rows.first { $0.id == id } } }
     var multiple: Bool { group.count >= 2 }
     var frontWindow: WindowItem? {
         rows.first { $0.pid == frontPID && !$0.hidden && !$0.minimized && !$0.remembered && !$0.lost(screens) }
     }
     var subjects: [WindowItem] {
-        if let filling { return [filling.anchor] + [current].compactMap { $0 } }
+        if let filling { return [filling.anchor] + [subject].compactMap { $0 } }
         if hold {
             let moves = switchMoves
             if !moves.isEmpty { return moves.map(\.window) }
         }
-        return multiple ? group : [current].compactMap { $0 }
+        return multiple ? group : [subject].compactMap { $0 }
     }
     var targetDisplay: Display? {
         if let filling { return filling.screen }
@@ -144,7 +160,6 @@ final class DeckModel: ObservableObject {
             items.removeAll { $0.id == filling.anchor.id || $0.full || $0.remembered }
         }
         let sort = order
-        let offersApps = !launchers.isEmpty && !hold && filling == nil && marked.isEmpty && scope == .all
         if query.isEmpty && sort == .recent { return groupRows(items) }
         let found = items.compactMap { row -> (score: Int, key: String, row: WindowItem)? in
             let fields = [row.app, row.title, session.aliases[row.id] ?? "", row.status(screens) ?? "", row.screen(screens)?.name ?? ""] + aliases(row)
@@ -154,12 +169,14 @@ final class DeckModel: ObservableObject {
             if a.score != b.score { return a.score > b.score }
             return a.key.localizedStandardCompare(b.key) == .orderedAscending
         }
-        guard offersApps else { return groupRows(found.map(\.row)) }
-        // An open window wins over launching something, unless it only matched by scattered letters.
-        let apps = launchers.map { (score:launcherScores[$0.id] ?? 0,row:$0) }
-        let strong = found.filter { hit in hit.score >= 32 || !apps.contains { $0.score > hit.score } }
+        // Apps to open come before tabs that match equally well, because there are only ever a few.
+        let more = (launchers.map { (score:launcherScores[$0.id] ?? 0,row:$0) } + tabRows.map { (score:tabScores[$0.id] ?? 0,row:$0) })
+            .enumerated().sorted { $0.element.score != $1.element.score ? $0.element.score > $1.element.score : $0.offset < $1.offset }.map(\.element)
+        guard !more.isEmpty, !query.isEmpty, !hold, filling == nil, marked.isEmpty, scope == .all else { return groupRows(found.map(\.row)) }
+        // An open window wins over a tab or an app to open, unless it only matched by scattered letters.
+        let strong = found.filter { hit in hit.score >= 32 || !more.contains { $0.score > hit.score } }
         let weak = found.filter { hit in !strong.contains { $0.row.id == hit.row.id } }
-        return strong.map(\.row) + launchers + weak.map(\.row)
+        return (strong.map(\.row) + more.map(\.row)) + weak.map(\.row)
     }
     func candidates(_ group: Scope) -> [WindowItem] {
         switch group {
@@ -182,6 +199,8 @@ final class DeckModel: ObservableObject {
         hold = false
         query = text
         findLaunchers()
+        findTabs()
+        loadTabs()
         selected = filtered.first?.id
         destination = nil
     }
@@ -218,6 +237,7 @@ final class DeckModel: ObservableObject {
     }
     func mark(_ item: WindowItem) {
         guard item.launch == nil else { feedback("앱을 먼저 열어야 함께 배치할 수 있습니다"); return }
+        guard item.tab == nil else { feedback("함께 배치하려면 탭 대신 창을 선택하세요"); return }
         hold = false
         filling = nil
         ratio = nil
@@ -257,6 +277,8 @@ final class DeckModel: ObservableObject {
             cache = []
             automation = WindowAutomation()
             excludedWindows = []
+            reach = ControlReach()
+            forgetTabs()
             rows = []
             undoStack = []
             sessionUndo = []
@@ -268,6 +290,13 @@ final class DeckModel: ObservableObject {
             page = .welcome
         }
         syncHotkeys()
+    }
+    func setReach(_ next: ControlReach) {
+        guard reach != next else { return }
+        let changed = reach.limited != next.limited
+        reach = next
+        // A listener that was connected without full access may stay deaf, so connect all of them again.
+        if changed { reconnect() }
     }
     func show(quick delta: Int = 0, preview: Bool = false) {
         requestID += 1
@@ -281,6 +310,7 @@ final class DeckModel: ObservableObject {
         destination = nil
         query = ""
         launchers = []
+        forgetTabs()
         message = ""
         selected = nil
         loading = false
@@ -312,6 +342,7 @@ final class DeckModel: ObservableObject {
             screens = Demo.screens
             mouseScreenID = screens.first?.id
             rows = Demo.items()
+            tabs = Demo.tabs(rows)
             sampleSets = []
             selected = rows.first?.id
             undoStack = []
@@ -353,9 +384,11 @@ final class DeckModel: ObservableObject {
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         worker.async { [weak self] in
             let result = WindowBridge.scan(apps, previous: old, front: front, recency: recency)
+            let reach = ControlReach.now(apps)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.requestID == token, self.access else { return }
                 self.scanningBackground = false
+                self.setReach(reach)
                 self.cache = result
                 let connected = Display.connected
                 let rules = self.prefs.rules ?? WindowRules()
@@ -378,6 +411,10 @@ final class DeckModel: ObservableObject {
             let index = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($0.element.id,$0.offset) })
             rows = result.sorted { (index[$0.id] ?? Int.max) < (index[$1.id] ?? Int.max) }
         } else { rows = result }
+        // The windows are new, so read their tabs again if a search is open. The ones shown stay until then.
+        tabsRead = false
+        findTabs()
+        loadTabs()
         marked.removeAll { id in !result.contains { $0.id == id } }
         if groupLayout.tiles.count != marked.count {
             groupLayout = marked.count == 3 ? .focus : .pair
@@ -414,6 +451,7 @@ final class DeckModel: ObservableObject {
     func didHide() {
         recording = nil
         filling = nil
+        forgetTabs()
         guard demo else { return }
         demo = false
         session = savedSession
@@ -455,7 +493,7 @@ final class DeckModel: ObservableObject {
     }
     func activate() {
         if multiple { placeGroup(); return }
-        guard let row = current else { return }
+        guard let row = subject else { return }
         if row.launch != nil { openApp(row); return }
         if let filling { completeFill(filling,with:row); return }
         let needsRescue = row.lost(screens)
@@ -472,19 +510,19 @@ final class DeckModel: ObservableObject {
         arrange(.center)
     }
     func transfer() {
-        guard let s = targetDisplay, let row = current, row.launch == nil else { return }
+        guard let s = targetDisplay, let row = subject, row.launch == nil else { return }
         let rect = row.bounds.isEmpty ? s.defaultRect : s.transfer(row.bounds, from: row.screen(screens))
         run([Placement(window: row, target: rect)])
     }
     func arrange(_ t: Tile) {
-        guard !multiple, let row = current, let screen = targetDisplay else { return }
+        guard !multiple, let row = subject, let screen = targetDisplay else { return }
         if row.launch != nil { openApp(row,tile:t); return }
         let rect = t.frame(in: screen.work, current: row.bounds.isEmpty ? screen.defaultRect : row.bounds, gap: gap)
         placeSingle(Placement(window:row,target:rect),tile:t,on:screen)
     }
     /// Any rectangle drawn on the screen map, as a fraction of the usable area.
     func arrange(unit: CGRect) {
-        guard !multiple, let row = current, let screen = targetDisplay else { return }
+        guard !multiple, let row = subject, let screen = targetDisplay else { return }
         guard row.launch == nil else { feedback("앱을 먼저 여세요"); return }
         placeSingle(Placement(window:row,target:Tile.frame(unit,in:screen.work,gap:gap)),tile:nil,on:screen)
     }
@@ -505,6 +543,10 @@ final class DeckModel: ObservableObject {
     func run(_ actions: [Placement], focusOnly: Bool = false, reverting: Bool = false, exchange: Bool = false,
              automatic: [Display]? = nil, suggestion:FillRequest? = nil, partner:WindowItem? = nil, tile:Tile? = nil) {
         guard !busy, !actions.isEmpty else { return }
+        // Only this run shows the tab. Undoing it later must not switch tabs again.
+        let tab = actions.lazy.compactMap(\.window.tab).first
+        var actions = actions
+        for i in actions.indices { actions[i].window.tab = nil }
         if !focusOnly && !reverting && actions.contains(where: { $0.window.full }) {
             feedback("전체 화면을 종료한 다음 배치하세요"); return
         }
@@ -525,6 +567,7 @@ final class DeckModel: ObservableObject {
                 rows[i].minimized = false
                 if !focusOnly { rows[i].bounds = action.target; settle(action.window,tile,landed:action.target) }
             }
+            if let tab { showSample(tab) }
             if reverting { undoStack.removeLast() }
             else if !focusOnly { undoStack.append(old) }
             if undoStack.count > 12 { undoStack.removeFirst() }
@@ -532,7 +575,7 @@ final class DeckModel: ObservableObject {
             selected = actions.first?.window.id
             if scope == .recovery || !filtered.contains(where: { $0.id == selected }) { scope = .all; query = "" }
             destination = nil
-            feedback(reverting ? "배치 되돌리기 완료" : focusOnly ? "창 전환 완료" : "창 \(actions.count)개 배치 완료")
+            feedback(reverting ? "배치 되돌리기 완료" : focusOnly ? (tab == nil ? "창 전환 완료" : "탭 전환 완료") : "창 \(actions.count)개 배치 완료")
             if let suggestion { suggest(suggestion) }
             return
         }
@@ -543,7 +586,7 @@ final class DeckModel: ObservableObject {
         if automatic == nil { close() }
         let displaySnapshot = automatic ?? screens
         worker.async { [weak self] in
-            let result = WindowBridge.perform(actions, focusOnly: focusOnly, screens: displaySnapshot, exchange:exchange, quiet:automatic != nil)
+            let result = WindowBridge.perform(actions, focusOnly: focusOnly, screens: displaySnapshot, exchange:exchange, quiet:automatic != nil, tab:tab?.node)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.busy = false
@@ -611,9 +654,22 @@ enum Demo {
             make(5,"터미널","DachsDeck — zsh","/System/Applications/Utilities/Terminal.app",CGRect(x: 680,y: 270,width: 800,height: 516))
         ]
     }
+    static func tabs(_ rows: [WindowItem]) -> [BrowserTab] {
+        [(0,["여행 일정 · 교토의 작은 책방","교토 3월 날씨","교토역 근처 지도"]),
+         (4,["Apple Developer Documentation","Swift Evolution","교토 숙소 비교"])].flatMap { index,titles in
+            titles.enumerated().map { BrowserTab(window:rows[index].id,node:nil,title:$1,current:$0 == 0) }
+        }
+    }
 }
 
 extension DeckModel {
+    /// Practice windows change tabs the way a browser does, title included.
+    private func showSample(_ tab: BrowserTab) {
+        guard let i = rows.firstIndex(where:{ $0.id == tab.window }) else { return }
+        rows[i].title = tab.title
+        tabs = tabs.map { $0.window == tab.window ? BrowserTab(id:$0.id,window:$0.window,node:nil,title:$0.title,current:$0.id == tab.id) : $0 }
+        findTabs()
+    }
     func commandNotice(_ text:String) {
         if demo || panelVisible() { feedback(text) } else { toast(text) }
     }
@@ -630,7 +686,7 @@ extension DeckModel {
             return
         }
         if demo || panelVisible() {
-            applyCommand(command,focused:current,windows:rows)
+            applyCommand(command,focused:subject,windows:rows)
             return
         }
         guard access, WindowBridge.permitted else { setPermission(false); return }
@@ -671,6 +727,12 @@ extension DeckModel {
         }
     }
 
+    /// Names the app when the only problem is that it was not allowed.
+    func refusal(_ app: NSRunningApplication?) -> String? {
+        guard !demo, let app, let id = app.bundleIdentifier else { return nil }
+        let info = AppInfo(pid:app.processIdentifier,name:app.localizedName ?? id,icon:nil,hidden:false,bundleID:id)
+        return ControlReach.now([info]).blocked[id].map { "‘\($0)’ 앱이 허용되지 않아 창을 움직일 수 없습니다" }
+    }
     private func applyCommand(_ command:DeckCommand, focused:WindowItem?, windows:[WindowItem]) {
         switch command {
         case .workset(let id):
@@ -683,7 +745,7 @@ extension DeckModel {
             return
         default: break
         }
-        guard let row = focused else { commandNotice("현재 창을 확인할 수 없습니다"); return }
+        guard let row = focused else { commandNotice(refusal(NSWorkspace.shared.frontmostApplication) ?? "현재 창을 확인할 수 없습니다"); return }
         guard !row.full else { commandNotice("전체 화면을 먼저 종료하세요"); return }
         if row.launch != nil {
             if case .tile(let tile) = command { openApp(row,tile:tile) } else { commandNotice("앱을 먼저 여세요") }

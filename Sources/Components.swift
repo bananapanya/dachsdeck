@@ -330,7 +330,7 @@ struct SearchBar: View {
         })
     }
     var body: some View {
-        LiveField(text:text,prompt:naming ? "예) 개발, 문서 비교, 회의 준비" : "창이나 앱 검색",label:naming ? "배치 이름" : "창 검색",
+        LiveField(text:text,prompt:naming ? "예) 개발, 문서 비교, 회의 준비" : model.searchName + " 검색",label:naming ? "배치 이름" : "창 검색",
                   size:18,focused:true,editable:!model.testing,command:{ model.processKey($0,composing:false) })
     }
 }

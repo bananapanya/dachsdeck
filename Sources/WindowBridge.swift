@@ -42,6 +42,8 @@ struct WindowItem: Identifiable {
     var bundleID: String? = nil
     /// Set only for an installed app offered by search. It has no window, process or bounds yet.
     var launch: URL? = nil
+    /// Set for a tab found by search. The rest describes the window that holds it.
+    var tab: BrowserTab? = nil
     /// The title is a generated name such as "앱 · 창 2", which follows z-order rather than the window.
     var untitled = false
 
@@ -96,6 +98,7 @@ struct ActionReport {
 enum WindowBridge {
     static var permitted: Bool { AXIsProcessTrusted() }
     static func openPermissionPane() {
+        // This shows a prompt before macOS 27.3 and lists the app under recent requests from then on.
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
@@ -108,10 +111,11 @@ enum WindowBridge {
         guard AXUIElementCopyAttributeValue(el, key as CFString, &raw) == .success else { return nil }
         return raw
     }
-    private static func props(_ el: AXUIElement, _ keys: [String]) -> [AnyObject]? {
+    static func props(_ el: AXUIElement, _ keys: [String], _ status: UnsafeMutablePointer<AXError>? = nil) -> [AnyObject]? {
         var raw: CFArray?
-        guard AXUIElementCopyMultipleAttributeValues(el, keys as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
-              let a = raw as? [AnyObject], a.count == keys.count else { return nil }
+        let error = AXUIElementCopyMultipleAttributeValues(el, keys as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw)
+        status?.pointee = error
+        guard error == .success, let a = raw as? [AnyObject], a.count == keys.count else { return nil }
         return a
     }
     private static func rect(_ p: AnyObject, _ s: AnyObject) -> CGRect? {
@@ -348,16 +352,22 @@ enum WindowBridge {
         abs(lhs.minX-rhs.minX)<3 && abs(lhs.minY-rhs.minY)<3 && abs(lhs.width-rhs.width)<3 && abs(lhs.height-rhs.height)<3
     }
     static func perform(_ actions: [Placement], focusOnly: Bool, screens: [Display],
-                        exchange: Bool = false, quiet: Bool = false) -> ActionReport {
+                        exchange: Bool = false, quiet: Bool = false, tab: AXUIElement? = nil) -> ActionReport {
         dispatchPrecondition(condition: .notOnQueue(.main))
         var report = ActionReport()
-        guard permitted else { report.errors.append("손쉬운 사용 권한을 확인하세요"); return report }
+        guard permitted else { report.errors.append("창을 움직일 권한이 없습니다"); return report }
         if exchange {
             // Validate both ends before the first write. The preview may have used a cached frame.
             guard actions.count == 2, actions.allSatisfy({ action in
                 guard let node = action.window.ax, let live = frame(node) else { return false }
                 return close(live,action.window.bounds) && (value(node,"AXFullScreen") as? Bool) != true
             }) else { report.errors.append("창 상태 변경으로 맞바꾸기 취소"); return report }
+        }
+        // Before anything moves, so the window comes forward already showing the tab.
+        switch tab.map(press) ?? .success {
+        case .success, .cannotComplete: break // A busy browser may still follow after a late answer.
+        case .invalidUIElement: report.errors.append("탭이 닫혔습니다"); return report
+        default: report.errors.append("탭으로 전환하지 못했습니다")
         }
         // Raise the first item last so it ends up focused after a group layout.
         for action in actions.reversed() {

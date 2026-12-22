@@ -6,15 +6,17 @@ struct WindowLine: View {
     @LocalState private var hovered = false
     private var selected: Bool { model.selected == row.id }
     private var markedIndex: Int? { model.marked.firstIndex(of: row.id) }
+    private var markable: Bool { row.launch == nil && row.tab == nil }
     private var tint: Color { selected ? .white : .primary }
     private var quiet: Color { selected ? .white.opacity(0.82) : Color.muted }
     private var detail: String {
-        if row.launch != nil { return "열린 창 없음" }
+        if row.launch != nil { return row.bundleID.flatMap { model.reach.blocked[$0] } == nil ? "열린 창 없음" : "허용되지 않아 창을 볼 수 없음" }
         let screen = row.screen(model.screens)?.name
         return model.screens.count > 1 ? row.app + (screen.map { " — " + $0 } ?? "") : row.app
     }
     private var note: String? {
         if row.launch != nil { return "앱 열기" }
+        if row.tab != nil { return "탭" }
         if model.quick?.origin == row.id { return "시작 창" }
         return row.status(model.screens)
     }
@@ -34,11 +36,14 @@ struct WindowLine: View {
                     Text(note).font(.system(size:11.5)).fixedSize()
                         .foregroundStyle(!selected && row.lost(model.screens) ? Color.warm : quiet)
                 }
-                if let number = model.favorite(row) {
+                // The number opens the app, not this tab.
+                if row.tab == nil, let number = model.favorite(row) {
                     Text(String(number)).font(.system(size:11.5)).monospacedDigit().foregroundStyle(quiet).frame(width:12)
                         .help("앱 \(number)번")
                 }
-            }.frame(maxHeight:.infinity).contentShape(Rectangle())
+            }
+                // Rows without the button keep its space, still as part of the row.
+                .padding(.trailing,markable ? 0 : 30).frame(maxHeight:.infinity).contentShape(Rectangle())
                 .onTapGesture {
                     model.clicked = row.id
                     if !model.marked.isEmpty || NSEvent.modifierFlags.contains(.command) { model.mark(row) }
@@ -48,7 +53,7 @@ struct WindowLine: View {
                 // Alongside the single click, which would otherwise wait to see whether a second one follows.
                 .simultaneousGesture(TapGesture(count:2).onEnded { open() })
                 .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction { open() }
-            if row.launch == nil {
+            if markable {
                 Button { model.mark(row) } label: {
                     Group {
                         if let index = markedIndex { Image(systemName:"\(index+1).circle.fill") }
@@ -66,7 +71,7 @@ struct WindowLine: View {
             .fill(selected ? Color.selection : hovered ? Color.primary.opacity(0.05) : .clear))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .onHover { hovered = $0 }
-        .contextMenu { if row.launch == nil { windowMenu } else { appMenu } }
+        .contextMenu { if row.launch != nil { appMenu } else if row.tab != nil { tabMenu } else { windowMenu } }
     }
     private func open() { model.clearGroup(); model.choose(row); model.activate() }
 
@@ -84,6 +89,15 @@ struct WindowLine: View {
         Menu("열고 배치") {
             ForEach([Tile.left,.right,.fill,.center]) { tile in Button(tile.rawValue) { model.openApp(row,tile:tile) } }
         }
+        slotMenu
+    }
+    @ViewBuilder private var tabMenu: some View {
+        Button("탭으로 전환") { open() }
+        Menu("전환하고 배치") {
+            ForEach([Tile.left,.right,.fill,.center]) { tile in
+                Button(tile.rawValue) { model.clearGroup(); model.choose(row); model.arrange(tile) }
+            }
+        }.disabled(row.full)
         slotMenu
     }
     @ViewBuilder private var windowMenu: some View {
@@ -180,7 +194,7 @@ struct WindowList: View {
     }
     private var empty: some View {
         VStack(spacing:10) {
-            Text(model.loading ? "창을 읽는 중" : model.scope == .recovery && model.query.isEmpty ? "숨거나 최소화된 창이 없습니다" : "일치하는 창이나 앱이 없습니다")
+            Text(model.loading ? "창을 읽는 중" : model.tabsLoading && model.scope == .all ? "탭을 읽는 중" : model.scope == .recovery && model.query.isEmpty ? "숨거나 최소화된 창이 없습니다" : "일치하는 \(model.searchName) 없음")
                 .font(.system(size:13)).foregroundStyle(Color.muted)
             if !model.loading && (model.scope != .all || !model.query.isEmpty) {
                 Button("모든 창 보기") { model.search(""); model.filter(.all); model.refresh() }
@@ -374,7 +388,7 @@ struct DeckView: View {
         if model.multiple { return "\(model.marked.count)개 배치" }
         if model.current?.launch != nil { return "열기" }
         if model.destination != nil && model.destination != model.current?.screen(model.screens)?.id { return "여기로 이동" }
-        if let row = model.current {
+        if let row = model.current, row.tab == nil {
             if row.lost(model.screens) { return "화면으로 가져오기" }
             if row.minimized || row.hidden { return "복원" }
         }
@@ -384,9 +398,11 @@ struct DeckView: View {
         if !model.message.isEmpty { Text(model.message).foregroundStyle(Color.primary) }
         else if model.hold { Text("⇥ 다음 창    ⇧⇥ 이전 창    Space 검색    esc 취소") }
         else if model.marked.count == 1 { Text("함께 배치할 창을 하나 더 고르세요") }
+        else if let notice = model.reach.notice, !model.demo { Button(notice,action:model.request).buttonStyle(.plain) }
         else if let rival = model.rival, !model.demo, !model.keysShared {
             Button("\(rival) 실행 중 · 배치 단축키는 \(rival)에 맡겨 둠") { model.selectSettings(.input(.shortcuts)) }.buttonStyle(.plain)
-        } else { Text(model.current?.launch != nil ? "↩ 열기    ⌘←→ 열고 좌우 배치" : "⇧↩ 여러 창 선택    ⌘←→ 좌우 배치") }
+        } else if model.current?.tab != nil { Text("↩ 탭으로 전환    ⌘←→ 전환하고 좌우 배치") }
+        else { Text(model.current?.launch != nil ? "↩ 열기    ⌘←→ 열고 좌우 배치" : "⇧↩ 여러 창 선택    ⌘←→ 좌우 배치") }
     }
     private var footer: some View {
         HStack(spacing: 14) {

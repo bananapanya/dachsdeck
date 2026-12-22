@@ -89,7 +89,7 @@ struct RulesView: View {
                 VStack(alignment:.leading,spacing:16) {
                     if let rule = selection { editor(rule) }
                     else {
-                        Text(model.access ? "앱에서 창을 연 뒤 새로고침하세요." : "앱별 규칙을 만들려면 손쉬운 사용 권한을 허용하세요.")
+                        Text(model.access ? "앱에서 창을 연 뒤 새로고침하세요." : "앱별 규칙을 만들려면 먼저 권한을 허용하세요.")
                             .foregroundStyle(Color.muted)
                     }
                     Spacer(minLength:0)

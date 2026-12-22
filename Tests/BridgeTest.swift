@@ -7,6 +7,35 @@ final class TestWindow: NSWindow {
     override var canBecomeMain: Bool { false }
 }
 
+/// Announces itself the way a browser announces a tab.
+final class TestTab: NSView {
+    let name: String
+    init(_ name: String) { self.name = name; super.init(frame:NSRect(x:0,y:0,width:80,height:20)) }
+    required init?(coder: NSCoder) { nil }
+    private var strip: TestGroup? { superview as? TestGroup }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .radioButton }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? { NSAccessibility.Subrole(rawValue:"AXTabButton") }
+    override func accessibilityTitle() -> String? { name }
+    override func accessibilityValue() -> Any? { strip?.shown === self ? 1 : 0 }
+    override func accessibilityPerformPress() -> Bool { strip?.shown = self; return true }
+}
+final class TestGroup: NSView {
+    let role: NSAccessibility.Role
+    weak var shown: TestTab?
+    init(_ role: NSAccessibility.Role, _ parts: [NSView]) {
+        self.role = role
+        super.init(frame:NSRect(x:0,y:0,width:300,height:40))
+        for part in parts { addSubview(part) }
+    }
+    required init?(coder: NSCoder) { nil }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { role }
+    /// Parts of another group, listed here a second time.
+    var repeated = [NSView]()
+    override func accessibilityChildren() -> [Any]? { subviews + repeated }
+}
+
 // Test real AX calls on this test program's own windows. No third-party windows or TCC changes.
 @main
 struct LocalAX {
@@ -31,6 +60,7 @@ struct LocalAX {
             let next = WindowBridge.windows(info,old:rows)
             precondition(next.first?.id == row.id)
             print("AX window read, stable ID: OK")
+            checkTabs(target,row)
             _ = WindowBridge.setFrame(node,target:goal)
             DispatchQueue.main.asyncAfter(deadline:.now()+0.35) {
                 let after = WindowBridge.frame(node)
@@ -60,6 +90,33 @@ struct LocalAX {
             }
         }
         app.run()
+    }
+
+    static func checkTabs(_ window: NSWindow, _ row: WindowItem) {
+        let tabs = ["첫 탭","둘째 탭 - 메모리 사용량 - 16.0MB","셋째 탭"].map(TestTab.init)
+        let strip = TestGroup(.tabGroup,tabs), page = TestGroup(NSAccessibility.Role(rawValue:"AXWebArea"),[TestTab("웹 페이지의 단추")])
+        strip.shown = tabs[0]
+        let plain = window.contentView
+        let toolbar = TestGroup(.toolbar,[]), deeper = TestGroup(.group,[TestGroup(.group,[TestTab("페이지 안의 탭")])])
+        toolbar.repeated = [tabs[2],tabs[0]]
+        window.contentView = TestGroup(.group,[strip,page,deeper,toolbar])
+        func read(_ known: [BrowserTab] = []) -> [BrowserTab] {
+            let result = WindowBridge.tabs(in:row,known:known)
+            guard result.complete else { print("FAIL: tabs not read to the end"); exit(24) }
+            return result.tabs
+        }
+        let first = read()
+        // The toolbar lists two of them again. What lies deeper than the tabs belongs to the page.
+        guard first.map(\.title) == ["첫 탭","둘째 탭","셋째 탭"], first.map(\.current) == [true,false,false],
+              first.allSatisfy({ $0.window == row.id }) else { print("FAIL: tabs read as",first.map(\.title),first.map(\.current)); exit(20) }
+        guard let node = first[1].node, WindowBridge.press(node) == .success, strip.shown === tabs[1] else { print("FAIL: press a tab"); exit(21) }
+        let next = read(first)
+        guard next.map(\.id) == first.map(\.id), next.map(\.current) == [false,true,false] else { print("FAIL: tabs after switching"); exit(22) }
+        let unread = WindowBridge.tabs(in:row,known:next,expired:{ true })
+        guard !unread.complete, unread.tabs.map(\.id) == next.map(\.id) else { print("FAIL: tabs of a slow browser"); exit(25) }
+        window.contentView = plain
+        guard read().isEmpty, WindowBridge.press(node) != .success else { print("FAIL: closed tabs"); exit(23) }
+        print("AX tabs read, switch, stable ID, slow browser, closed tab: OK")
     }
 
     static func checkPair(_ info: AppInfo, _ first: NSWindow) {
