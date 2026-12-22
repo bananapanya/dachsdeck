@@ -3,9 +3,9 @@
 </p>
 <h1 align="center">DachsDeck · 닥스덱</h1>
 <p align="center">
-  <a href="https://github.com/bananapanya/dachsdeck/releases/download/v0.5.0/DachsDeck-0.5.0.dmg">macOS용 다운로드</a> ·
+  <a href="https://github.com/bananapanya/dachsdeck/releases/download/v0.6.0/DachsDeck-0.6.0.dmg">macOS용 다운로드</a> ·
   <a href="https://bananapanya.com/apps/dachsdeck/">앱 소개</a><br>
-  macOS 14 이상 · Apple Silicon 및 Intel · v0.5.0
+  macOS 14 이상 · Apple Silicon 및 Intel · v0.6.0
 </p>
 
 창을 옮기고, 찾고, 전환하는 macOS 메뉴 막대 앱입니다. 설치하고 권한을 허용하면 아래 키가 바로 동작합니다.
@@ -33,7 +33,7 @@ Rectangle, Rectangle Pro, Magnet, Moom, BetterSnapTool, Spectacle이 실행 중�
 
 ## 설치
 
-1. [공증된 DMG](https://github.com/bananapanya/dachsdeck/releases/download/v0.5.0/DachsDeck-0.5.0.dmg)를 열고 DachsDeck을 응용 프로그램 폴더로 드래그하세요. 업데이트할 때는 실행 중인 DachsDeck을 먼저 종료하세요.
+1. [공증된 DMG](https://github.com/bananapanya/dachsdeck/releases/download/v0.6.0/DachsDeck-0.6.0.dmg)를 열고 DachsDeck을 응용 프로그램 폴더로 드래그하세요. 업데이트할 때는 실행 중인 DachsDeck을 먼저 종료하세요.
 2. DachsDeck을 열고 **시스템 설정 열기**를 누른 뒤 DachsDeck을 허용하세요. 방법은 [macOS 버전마다 다릅니다](#권한-허용). 권한 없이 살펴보려면 [예시 창으로 연습](Screenshots/Welcome.png)을 선택하세요.
 3. 자동 실행은 **⌘, → 일반 → 로그인 시 자동 실행**에서 켤 수 있습니다. 기본값은 꺼짐입니다.
 
@@ -201,11 +201,11 @@ build/DachsDeck.app/Contents/MacOS/DachsDeck --render-demo build/previews
 
 그림은 Mac의 화면 모드와 관계없이 같은 모습으로 나옵니다. 창 목록과 설정을 다크 모드로 그리려면 끝에 `--dark`를 붙이세요.
 
-정식 배포 산출물이 있으면 다음 명령으로 업데이트를 오프라인 검사할 수 있습니다. `build/release/0.5.0`의 서명된 앱과 DMG를 임시 폴더에 복사해 검증과 교체를 시험합니다. 설치된 앱은 건드리지 않습니다.
+정식 배포 산출물이 있으면 다음 명령으로 업데이트를 오프라인 검사할 수 있습니다. `build/release/0.6.0`의 서명된 앱과 DMG를 임시 폴더에 복사해 검증과 교체를 시험합니다. 설치된 앱은 건드리지 않습니다.
 
 ```sh
 xcrun swiftc -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macos14.0" Sources/Updater.swift Tests/UpdateTest.swift -o build/UpdateTest
-build/UpdateTest 0.5.0
+build/UpdateTest 0.6.0
 ```
 
 배포용 `./release.sh`는 Developer ID Application 인증서와 `NOTARY_PROFILE` 키체인 프로필, Python 3을 사용합니다. 두 아키텍처를 빌드하고 앱과 DMG를 각각 공증한 뒤 Gatekeeper 검사를 진행합니다. 스크립트는 GitHub에 업로드하지 않습니다. 정식 릴리스 후 웹사이트의 버전과 다운로드 링크는 `gh workflow run releases.yml --repo bananapanya/bananapanya.com`으로 동기화합니다.
