@@ -33,6 +33,20 @@ struct RootView: View {
     }
 }
 
+extension DeckModel {
+    /// Only what works with the current settings. This page also returns when the permission is withdrawn later.
+    var introHints: [(String,String)] {
+        var hints = [("창과 앱 찾기",prefs.searchHint)]
+        if prefs.cycle != .off { hints.append(("최근 창으로 전환",prefs.cycle.rawValue)) }
+        if commands.enabled, let left = commands.keys[.tile(.left)], let right = commands.keys[.tile(.right)] {
+            hints.append(("왼쪽, 오른쪽에 배치",left.label + "   " + right.label))
+        }
+        if options.grab { hints.append(("창 옮기기","⌃⌥ 누른 채 드래그")) }
+        if prefs.guideEnabled { hints.append(("앱 단축키 보기","⌘ 길게 누르기")) }
+        return hints
+    }
+}
+
 private struct Intro: View {
     @ObservedObject var model: DeckModel
     var body: some View {
@@ -48,16 +62,9 @@ private struct Intro: View {
             Text("다른 앱의 창을 옮기려면 손쉬운 사용 권한이 필요합니다.")
                 .font(.system(size:13)).foregroundStyle(Color.muted).padding(.top,6)
             VStack(alignment:.leading,spacing:0) {
-                line("창과 앱 찾기",model.prefs.searchHint)
-                Color.line.frame(height:1)
-                line("최근 창으로 전환",model.prefs.cycle.rawValue)
-                Color.line.frame(height:1)
-                line("왼쪽, 오른쪽에 배치","⌃⌥←   ⌃⌥→")
-                Color.line.frame(height:1)
-                line("창 옮기기","⌃⌥ 누른 채 드래그")
-                if model.prefs.guideEnabled {
-                    Color.line.frame(height:1)
-                    line("앱 단축키 보기","⌘ 길게 누르기")
+                ForEach(Array(model.introHints.enumerated()),id:\.offset) { index,hint in
+                    if index > 0 { Color.line.frame(height:1) }
+                    line(hint.0,hint.1)
                 }
             }.frame(width:374).padding(.horizontal,14).padding(.vertical,3)
                 .background(.primary.opacity(0.045),in:RoundedRectangle(cornerRadius:9))
@@ -103,7 +110,8 @@ private struct Guide: View {
                     ("왼쪽 절반",key(.tile(.left))),("오른쪽 절반",key(.tile(.right))),("한 번 더 누르면","⅔, ⅓"),
                     ("화면 채우기, 되돌리기",key(.tile(.fill))),("가운데",key(.tile(.center))),
                     ("다음 모니터",key(.nextDisplay)),("배치 취소",key(.undo)),
-                    ("번호 지정한 앱","⌃⌥1–9"),("창 옮기기","⌃⌥ 드래그"),("창 크기 조절","⌃⌥ 우클릭 드래그")])
+                    ("번호 지정한 앱",model.commands.enabled ? "⌃⌥1–9" : "꺼짐"),("창 옮기기",model.options.grab ? "⌃⌥ 드래그" : "꺼짐"),
+                    ("창 크기 조절",model.options.grab ? "⌃⌥ 우클릭 드래그" : "꺼짐")])
                 column("창 목록",[
                     ("전환 또는 앱 열기","↩"),("좌우 배치","⌘← ⌘→"),("채우기, 가운데","⌘↑ ⌘↓"),("이 화면으로 가져오기","⌘↩"),
                     ("다음 모니터","⌘M"),("여러 창 선택","⇧↩"),("배치 저장, 열기","⌘S ⌘B"),("되돌리기, 기록","⌘Z ⌘Y"),

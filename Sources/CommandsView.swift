@@ -15,7 +15,8 @@ struct CommandsView: View {
                 if tab == .shortcuts {
                     HStack {
                         Image(systemName:"magnifyingglass").foregroundStyle(Color.muted)
-                        TextField("기능 또는 키 검색",text:$query).textFieldStyle(.plain).disabled(model.recording != nil)
+                        LiveField(text:$query,prompt:"기능 또는 키 검색",command:{ model.processKey($0,composing:false) })
+                            .disabled(model.recording != nil)
                         if !query.isEmpty {
                             GlyphButton(name:"xmark.circle",title:"검색 지우기",size:20,action:{ query = "" })
                         }

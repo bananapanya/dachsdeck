@@ -84,8 +84,22 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let app = NSApplication.shared
         let delegate = DachsDeck()
         app.setActivationPolicy(.accessory)
+        app.mainMenu = editingMenu()
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
+    }
+
+    /// Never shown, because a menu bar app has no menu bar of its own. Every text field, including those in
+    /// file dialogs, still gets the usual editing keys from here, whatever the input source.
+    static func editingMenu() -> NSMenu {
+        let edit = NSMenu(title:"편집"), menu = NSMenu()
+        for (title,action,key) in [("실행 취소",Selector(("undo:")),"z"),("실행 복귀",Selector(("redo:")),"Z"),
+                                   ("오려두기",#selector(NSText.cut(_:)),"x"),("복사하기",#selector(NSText.copy(_:)),"c"),
+                                   ("붙여넣기",#selector(NSText.paste(_:)),"v"),("전체 선택",#selector(NSText.selectAll(_:)),"a")] {
+            edit.addItem(withTitle:title,action:action,keyEquivalent:key)
+        }
+        menu.addItem(withTitle:edit.title,action:nil,keyEquivalent:"").submenu = edit
+        return menu
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -169,6 +183,8 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 else { self.model.setPermission(false) }
             }
         }
+        // Nothing here is urgent. Let the system combine this wake-up with others.
+        permissionsTimer?.tolerance = 0.5
         let db = UserDefaults.standard
         if db.bool(forKey:"hasLaunched") && model.prefs.quiet && model.access {
             model.refresh(background:true)
@@ -191,8 +207,10 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         commandTab.unavailable = { [weak self] in
-            self?.model.hold = false
-            self?.model.failedKeys.append(CycleKey.command.rawValue)
+            guard let self else { return }
+            self.model.hold = false
+            let name = CycleKey.command.rawValue
+            if !self.model.failedKeys.contains(name) { self.model.failedKeys.append(name) }
         }
         keys.callback = { [weak self] id in self?.hotkey(id) }
         keys.released = { [weak self] key in self?.finishGesture(key.code) }
@@ -614,6 +632,17 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if NSApp.currentEvent?.type == .keyDown { self.model.cancel() }
         }
     }
+    /// Hugs a short message and wraps a long one, such as an error that names a window.
+    static func toastView(_ text: String) -> NSView {
+        let label = Text(text).font(.system(size:13)).lineLimit(2).multilineTextAlignment(.center)
+            .foregroundStyle(Color.primary).padding(.horizontal,16).padding(.vertical,10)
+            .background(Color.paper,in:RoundedRectangle(cornerRadius:10))
+            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Color.line))
+        let size = NSHostingController(rootView:label).sizeThatFits(in:CGSize(width:492,height:200))
+        let view = NSHostingView(rootView:label)
+        view.frame.size = CGSize(width:size.width.rounded(.up),height:size.height.rounded(.up))
+        return view
+    }
     func toast(_ text: String) {
         lastToast?.orderOut(nil)
         let hud = NSPanel(contentRect:NSRect(x:0,y:0,width:440,height:46),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
@@ -624,12 +653,9 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hud.ignoresMouseEvents = true
         hud.hidesOnDeactivate = false
         hud.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.transient,.ignoresCycle]
-        let view = NSHostingView(rootView: Text(text).font(.system(size:13)).lineLimit(2).multilineTextAlignment(.center)
-            .foregroundStyle(Color.primary).frame(maxWidth:460).fixedSize().padding(.horizontal,16).padding(.vertical,10)
-            .background(Color.paper,in:RoundedRectangle(cornerRadius:10))
-            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Color.line)))
+        let view = Self.toastView(text)
+        hud.setContentSize(view.frame.size)
         hud.contentView = view
-        hud.setContentSize(view.fittingSize)
         if let s = Display.mouseScreen()?.visibleFrame { hud.setFrameOrigin(NSPoint(x:s.midX-hud.frame.width/2,y:s.maxY-100)) }
         hud.orderFrontRegardless()
         lastToast = hud

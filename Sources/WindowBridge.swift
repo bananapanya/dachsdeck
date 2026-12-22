@@ -1,7 +1,6 @@
 import AppKit
 import CryptoKit
 import ApplicationServices
-import Carbon.HIToolbox
 
 extension Display {
     static var connected: [Display] {
@@ -89,7 +88,6 @@ struct ActionReport {
     var errors = [String]()
     var previous = [Placement]()
     var adjusted = 0
-    var activated = false
     /// Frames the windows really ended up with. Apps may round a size to their own grid.
     var landed = [UUID:CGRect]()
 }
@@ -372,11 +370,8 @@ enum WindowBridge {
                 }
                 guard row.canAutoPlace, let app = NSRunningApplication(processIdentifier:row.pid),
                       !app.isTerminated, !app.isHidden, (value(node,kAXMinimizedAttribute) as? Bool) != true else { continue }
-            } else if actions.count == 1 && isFocused(row) {
-                report.activated = true
-            } else {
+            } else if actions.count != 1 || !isFocused(row) {
                 if let error = bringForward(row, delay: !focusOnly) { report.errors.append(label+error); continue }
-                report.activated = true
             }
             guard !focusOnly else { continue }
             if (value(node, "AXFullScreen") as? Bool) == true {
@@ -411,21 +406,5 @@ enum WindowBridge {
             report.errors.insert(message,at:0)
         }
         return report
-    }
-
-    static func space(_ direction: Int) {
-        if direction == 0 {
-            let url = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
-            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, _ in }
-            return
-        }
-        guard permitted else { return }
-        let key = CGKeyCode(direction < 0 ? kVK_LeftArrow : kVK_RightArrow)
-        let source = CGEventSource(stateID: .hidSystemState)
-        for down in [true, false] {
-            let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)
-            e?.flags = .maskControl
-            e?.post(tap: .cghidEventTap)
-        }
     }
 }

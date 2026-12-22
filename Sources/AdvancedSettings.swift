@@ -15,7 +15,8 @@ struct SettingsFile:Codable {
     static func decode(_ data:Data) throws -> SettingsFile {
         guard data.count <= 1_048_576 else { throw CocoaError(.fileReadTooLarge) }
         let file = try JSONDecoder().decode(Self.self,from:data)
-        let prefs = file.prefs, map = prefs.commands ?? CommandMap()
+        // Until the first change there is no stored map, and a basic key may have taken a default placement key.
+        let prefs = file.prefs, map = prefs.map
         let commands = Set(DeckCommand.all(file.sets))
         guard file.version == 1, file.sets.count <= Shelf.capacity,
               file.sets.allSatisfy(\.valid), Set(file.sets.map(\.id)).count == file.sets.count,

@@ -25,9 +25,9 @@ final class WindowOutline {
                     panel.contentView?.wantsLayer = true
                     panel.contentView?.layer?.borderWidth = 4
                     panel.contentView?.layer?.cornerRadius = 12
-                    panel.contentView?.layer?.borderColor = NSColor.systemBlue.cgColor
                     self.border = panel
                 }
+                self.border?.contentView?.layer?.borderColor = NSColor.controlAccentColor.cgColor
                 self.border?.setFrame(frame,display:true)
                 self.border?.orderFrontRegardless()
             }

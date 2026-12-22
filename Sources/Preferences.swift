@@ -18,7 +18,6 @@ enum CycleKey: String, CaseIterable, Codable {
     case option = "⌥ Tab", command = "⌘ Tab", extra = "⌃⌥ Tab", off = "사용 안 함"
     var flags: Int { self == .command ? cmdKey : self == .extra ? controlKey | optionKey : optionKey }
     var releaseFlag: NSEvent.ModifierFlags { self == .command ? .command : .option }
-    var symbol: String { self == .command ? "command" : "option" }
 }
 
 struct Preferences: Equatable, Codable {

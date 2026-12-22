@@ -12,7 +12,7 @@ struct PanelMenu:View {
                 }.keyboardShortcut("f")
             }
             Button("모든 창을 이 화면으로") { model.executeDirect(.gather) }
-            Button("Mission Control") { model.changeSpace(0) }
+            Button("Mission Control",action:model.openMissionControl)
             Divider()
             Button("저장한 배치…") { model.openLibrary() }.keyboardShortcut("b").disabled(model.library.isEmpty)
             Button("선택한 창 배치 저장…") { model.beginSave() }.keyboardShortcut("s").disabled(!model.multiple)
@@ -50,8 +50,8 @@ struct WindowInspector:View {
                 Color.line.frame(height:1)
                 HStack {
                     Text("별명").frame(width:53,alignment:.leading)
-                    TextField("원래 제목으로 표시",text:$model.aliasText).textFieldStyle(.roundedBorder)
-                        .onSubmit { model.saveAlias() }
+                    LiveField(text:$model.aliasText,prompt:"원래 제목으로 표시",label:"별명",bezel:true,focused:!model.testing,
+                              submit:model.saveAlias,command:{ model.processKey($0,composing:false) })
                     Button("별명 저장",action:model.saveAlias)
                 }
                 HStack {
@@ -82,7 +82,7 @@ struct WindowInspector:View {
                         }
                     }.fixedSize()
                     Button("크기 적용",action:model.resizeWindow).disabled(row.full)
-                }.textFieldStyle(.roundedBorder)
+                }.textFieldStyle(.roundedBorder).onSubmit { if !row.full { model.resizeWindow() } }
                 Text(model.message).foregroundStyle(Color.accent).frame(height:32)
             } else { Text("창을 찾을 수 없습니다") }
         }.frame(width:540).padding(28)

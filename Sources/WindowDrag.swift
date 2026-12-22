@@ -35,7 +35,9 @@ private final class MouseTap {
 /// Pure geometry for dragging with a modifier. Coordinates are Accessibility points.
 enum DragGeometry {
     static func zone(_ p: CGPoint, in screens: [Display]) -> (Tile,Display)? {
-        guard let screen = screens.first(where:{ $0.frame.insetBy(dx:-1,dy:-1).contains(p) }) else { return nil }
+        // The pointer can rest just outside the last pixel, but a neighboring display owns its own edge.
+        guard let screen = screens.first(where:{ $0.frame.contains(p) }) ??
+                screens.first(where:{ $0.frame.insetBy(dx:-1,dy:-1).contains(p) }) else { return nil }
         let f = screen.frame, edge: CGFloat = 10
         let left = p.x-f.minX < edge, right = f.maxX-p.x < edge, top = p.y-f.minY < edge, bottom = f.maxY-p.y < edge
         guard left || right || top || bottom else { return nil }
@@ -88,6 +90,8 @@ final class WindowDrag {
     // Main thread.
     private var token = 0
     private var active = false
+    /// A window was found under the pointer. Without one there is nothing to snap.
+    private var holding = false
     private var moved = false
     private var writing = false
     private var resizing = false
@@ -122,9 +126,11 @@ final class WindowDrag {
         press = nil
         motion = nil
     }
-    private func begin(_ point: CGPoint, resize: Bool) {
+    var showsSnap: Bool { overlay?.isVisible == true }
+    func begin(_ point: CGPoint, resize: Bool) {
         token += 1
         active = true
+        holding = false
         moved = false
         writing = false
         resizing = resize
@@ -132,20 +138,25 @@ final class WindowDrag {
         latest = point
         screens = Display.connected
         motion?.enable(true)
-        let apps = AppInfo.snapshot(), old = previous(), free = freeSize
+        let apps = AppInfo.snapshot(), old = previous(), free = freeSize, id = token
         queue.async { [self] in
             grabbed = nil
             guard let row = WindowBridge.row(at:point,apps:apps,previous:old), !row.full, let node = row.ax else { return }
             let size = resize ? nil : DispatchQueue.main.sync { free(row) }
             grabbed = (row,node,row.bounds,size ?? row.bounds.size)
+            DispatchQueue.main.async { [self] in
+                guard id == token, active else { return }
+                holding = true
+                if moved { track(latest) }
+            }
             _ = WindowBridge.raise(row)
         }
     }
-    private func track(_ point: CGPoint) {
+    func track(_ point: CGPoint) {
         latest = point
         if !moved { moved = hypot(point.x-origin.x,point.y-origin.y) >= 5 }
         guard moved else { return }
-        show(resizing ? nil : DragGeometry.zone(point,in:screens))
+        show(resizing || !holding ? nil : DragGeometry.zone(point,in:screens))
         write()
     }
     // Never queue one write per event. A slow app then gets fewer, current positions instead of a backlog.
@@ -166,7 +177,7 @@ final class WindowDrag {
             }
         }
     }
-    private func end(_ point: CGPoint, snap: Bool = true) {
+    func end(_ point: CGPoint, snap: Bool = true) {
         let zone = snap && moved && !resizing ? DragGeometry.zone(point,in:screens) : nil
         let space = gap()
         if moved { latest = point; writing = false; write() }

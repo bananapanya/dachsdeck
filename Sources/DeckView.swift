@@ -39,12 +39,14 @@ struct WindowLine: View {
                         .help("앱 \(number)번")
                 }
             }.frame(maxHeight:.infinity).contentShape(Rectangle())
-                .onTapGesture(count: 2) { open() }
                 .onTapGesture {
+                    model.clicked = row.id
                     if !model.marked.isEmpty || NSEvent.modifierFlags.contains(.command) { model.mark(row) }
                     else if model.prefs.singleClick { open() }
                     else { model.choose(row) }
                 }
+                // Alongside the single click, which would otherwise wait to see whether a second one follows.
+                .simultaneousGesture(TapGesture(count:2).onEnded { open() })
                 .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction { open() }
             if row.launch == nil {
                 Button { model.mark(row) } label: {
@@ -137,7 +139,11 @@ struct WindowList: View {
                     }
                     .onChange(of:model.order) { if let id = model.selected { scroll.scrollTo(id) } }
                     .onChange(of:model.quick?.scope) { if let id = model.selected { scroll.scrollTo(id) } }
-                    .onChange(of:model.selected,initial:true) { _,new in if let new { scroll.scrollTo(new) } }
+                    .onChange(of:model.selected,initial:true) { _,new in
+                        // A clicked row is in view. Moving it would slip another row under a double click.
+                        if let new, new != model.clicked { scroll.scrollTo(new) }
+                        model.clicked = nil
+                    }
                 }
             }
             if !model.hold && model.filling == nil {
@@ -210,15 +216,23 @@ struct SlotBar: View {
             } else if model.slots.isEmpty { Text("자주 쓰는 앱에 번호를 지정하면 ⌃⌥숫자로 바로 엽니다.").foregroundStyle(Color.muted) }
         }.font(.system(size:12)).padding(.horizontal,14).frame(height:52)
     }
+    // This bar redraws with every keystroke, and finding an app on disk each time adds up.
+    private static let icons = NSCache<NSString,NSImage>()
+    private static func icon(_ bundle: String) -> NSImage? {
+        if let known = icons.object(forKey:bundle as NSString) { return known }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundle) else { return nil }
+        let image = NSWorkspace.shared.icon(forFile:url.path)
+        icons.setObject(image,forKey:bundle as NSString)
+        return image
+    }
     private func help(_ number: Int, _ slot: AppSlot) -> String {
         let key = model.commands.enabled ? model.commands.keys[.favorite(number)]?.label : nil
         return slot.name + (key.map { "  " + $0 } ?? "")
     }
     @ViewBuilder private func icon(_ slot: AppSlot) -> some View {
         if let image = model.rows.first(where:{ model.ruleKey($0) == slot.bundle })?.icon { Image(nsImage:image).resizable() }
-        else if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier:slot.bundle) {
-            Image(nsImage:NSWorkspace.shared.icon(forFile:url.path)).resizable().opacity(0.6)
-        } else { Image(systemName:"questionmark.app").resizable().scaledToFit().padding(3).foregroundStyle(Color.faint) }
+        else if let image = Self.icon(slot.bundle) { Image(nsImage:image).resizable().opacity(0.6) }
+        else { Image(systemName:"questionmark.app").resizable().scaledToFit().padding(3).foregroundStyle(Color.faint) }
     }
 }
 

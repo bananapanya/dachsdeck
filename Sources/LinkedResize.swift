@@ -42,8 +42,7 @@ final class LinkedResize {
                         model.session.pair = next
                     }
                     if self.tail == 0, let start = self.original, start.id == pair.id {
-                        model.undoStack.append([start.first,start.second])
-                        if model.undoStack.count > 12 { model.undoStack.removeFirst() }
+                        model.remember([start.first,start.second])
                         self.original = nil
                         model.refresh(background:true)
                     }

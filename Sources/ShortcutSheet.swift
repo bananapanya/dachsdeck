@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Carbon.HIToolbox
 
 private final class ShortcutHost: NSHostingView<ShortcutSheet> {
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
@@ -74,6 +75,7 @@ struct ShortcutSheet: View {
     var perform: (ShortcutItem) -> Void = { _ in }
 
     @LocalState private var selectedMenu:String?
+    private static let prompt = "메뉴, 명령 또는 단축키 검색"
 
     static func menuNames(_ groups:[ShortcutGroup]) -> [String] {
         var seen = Set<String>()
@@ -201,16 +203,20 @@ struct ShortcutSheet: View {
             Image(systemName:"magnifyingglass").foregroundStyle(Color.muted)
                 .onTapGesture { search.begin(.typing) }
             if search.mode == .typing {
-                ShortcutQueryField(search:search)
+                LiveField(text:$search.query,prompt:Self.prompt,focused:true,command:{ event in
+                    guard event.keyCode == kVK_Escape else { return false }
+                    search.close()
+                    return true
+                })
                 if !search.query.isEmpty {
                     Button { search.query = "" } label: { Image(systemName:"xmark.circle.fill") }
                         .accessibilityLabel("검색어 지우기")
                 }
             } else {
                 Button { search.begin(.typing) } label: {
-                    Text(search.mode == .recording ? "키 조합을 누르세요" : ShortcutQueryField.prompt)
+                    Text(search.mode == .recording ? "키 조합을 누르세요" : Self.prompt)
                         .frame(maxWidth:.infinity,minHeight:30,alignment:.leading).contentShape(Rectangle())
-                }.accessibilityLabel("메뉴, 명령 또는 단축키 검색")
+                }.accessibilityLabel(Self.prompt)
             }
             Color.line.frame(width:1,height:16)
             Button { search.begin(search.mode == .recording ? .typing : .recording) } label: {
@@ -302,40 +308,6 @@ struct ShortcutSheet: View {
                 }.padding(.top,index == 0 ? 0 : 18)
             }
         }.frame(maxWidth:.infinity,alignment:.topLeading)
-    }
-}
-
-private struct ShortcutQueryField: NSViewRepresentable {
-    static let prompt = "메뉴, 명령 또는 단축키 검색"
-    let search: ShortcutSearchState
-
-    final class Coordinator: NSObject, NSTextFieldDelegate {
-        let search: ShortcutSearchState
-        init(_ search:ShortcutSearchState) { self.search = search }
-        func controlTextDidChange(_ notification:Notification) {
-            if let field = notification.object as? NSTextField { search.query = field.stringValue }
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(search) }
-    func makeNSView(context:Context) -> FindField {
-        let field = FindField()
-        field.isBordered = false
-        field.drawsBackground = false
-        field.usesSingleLineMode = true
-        field.cell?.isScrollable = true
-        field.font = .systemFont(ofSize:13)
-        field.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        field.placeholderString = Self.prompt
-        field.setAccessibilityLabel(Self.prompt)
-        field.delegate = context.coordinator
-        DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
-        return field
-    }
-    func updateNSView(_ field:FindField, context:Context) {
-        if field.stringValue != search.query, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
-            field.stringValue = search.query
-        }
     }
 }
 

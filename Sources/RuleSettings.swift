@@ -127,7 +127,7 @@ struct RulesView: View {
             HStack {
                 Text("창 전환 목록에서 제외")
                 Spacer()
-                Toggle("빠른 전환에서 제외",isOn:Binding(get:{ rule.excluded },set:{ on in change { $0.excluded = on } }))
+                Toggle("창 전환 목록에서 제외",isOn:Binding(get:{ rule.excluded },set:{ on in change { $0.excluded = on } }))
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
             Text("창 검색에는 계속 표시됩니다.").font(.system(size:12)).foregroundStyle(Color.muted)

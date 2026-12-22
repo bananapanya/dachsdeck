@@ -48,6 +48,7 @@ extension DachsDeck {
         var fresh = Preferences()
         fresh.search = .k
         check(fresh.map.keys[.tile(.bottomRight)] == nil && fresh.inputs.basicCollision == nil,"no collision before the first change")
+        check((try? SettingsFile.decode(JSONEncoder().encode(SettingsFile(fresh,[])))) != nil,"exported settings can always be imported again")
 
         let keys = Hotkeys()
         var prefs = Preferences()
@@ -127,6 +128,17 @@ extension DachsDeck {
         check(zone(1599,500) == .right && zone(800,0) == .fill && zone(1599,20) == .topRight && zone(1599,990) == .bottomRight &&
               zone(100,999) == .one && zone(800,999) == .two && zone(800,500) == nil,"snap zones")
         check(DragGeometry.zone(CGPoint(x:-1919,y:500),in:[a,b])?.1 == b,"snap on the screen under the pointer")
+        for order in [[a,b],[b,a]] {
+            let left = DragGeometry.zone(CGPoint(x:-1,y:500),in:order), right = DragGeometry.zone(CGPoint(x:0,y:500),in:order)
+            check(left?.0 == .right && left?.1 == b && right?.0 == .left && right?.1 == a,"each screen owns its side of a shared edge")
+        }
+        if let edge = Display.connected.first?.frame {
+            let drag = WindowDrag(), nowhere = CGPoint(x:-30000,y:-30000)
+            drag.begin(nowhere,resize:false)
+            drag.track(CGPoint(x:edge.minX+1,y:edge.midY))
+            check(!drag.showsSnap,"no snap preview without a window in hand")
+            drag.end(nowhere,snap:false)
+        }
         let frame = CGRect(x:100,y:100,width:400,height:300)
         check(DragGeometry.moved(frame,size:CGSize(width:200,height:300),from:CGPoint(x:300,y:110),to:CGPoint(x:500,y:210)) ==
               CGRect(x:400,y:200,width:200,height:300),"restored size stays under the pointer")

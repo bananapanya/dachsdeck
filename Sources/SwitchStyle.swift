@@ -14,17 +14,6 @@ enum SwitchStyle:String, Codable, CaseIterable {
         default: return rawValue
         }
     }
-    var symbol:String {
-        switch self {
-        case .overview: return "square.grid.2x2"
-        case .aero: return "square.stack.3d.up"
-        case .strip: return "rectangle.split.3x1"
-        case .single: return "macwindow"
-        case .icons: return "app.dashed"
-        case .list: return "list.bullet"
-        case .classic: return "sidebar.right"
-        }
-    }
     var showsImages:Bool { self != .icons && self != .list && self != .classic }
     var fillsScreen:Bool { self == .aero || self == .single }
     static let cell = CGSize(width:232,height:182)
@@ -114,9 +103,6 @@ extension DeckModel {
         guard hold, let row = current else { return }
         hold = false
         toggleFocus([row],windows:rows)
-    }
-    func openSwitcherSettings() {
-        selectSettings(.switcher)
     }
     func enableCapture() {
         guard !testing, !demo else { return }

@@ -171,6 +171,7 @@ extension DachsDeck {
         checkTools(check)
         checkStage(check)
         checkEveryday(check)
+        checkTyping(check)
         InputChecks.scroll(check)
         InputChecks.settings(check)
         MenuShortcuts.check(check)

@@ -29,6 +29,8 @@ final class DeckModel: ObservableObject {
     @Published var paused = false
     var presentPanel:() -> Void = {}
     var launching = Set<String>()
+    /// The row the pointer just chose, which the list must not scroll.
+    var clicked:UUID?
     var appearanceChanged:() -> Void = {}
     let updater = DeckUpdater()
     var fileDialog = false
@@ -576,10 +578,13 @@ final class DeckModel: ObservableObject {
         undoStack.append(changes)
         if undoStack.count > 12 { undoStack.removeFirst() }
     }
-    func changeSpace(_ direction: Int) {
-        if demo { feedback("예시 모드에서는 데스크탑 전환 불가"); return }
+    func openMissionControl() {
+        if demo { feedback("예시 모드에서는 Mission Control을 열지 않습니다"); return }
         cancel()
-        DispatchQueue.main.asyncAfter(deadline: .now()+0.12) { WindowBridge.space(direction) }
+        DispatchQueue.main.asyncAfter(deadline: .now()+0.12) {
+            let url = URL(fileURLWithPath:"/System/Applications/Mission Control.app")
+            NSWorkspace.shared.openApplication(at:url,configuration:.init()) { _,_ in }
+        }
     }
 }
 
