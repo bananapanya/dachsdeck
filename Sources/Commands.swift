@@ -7,10 +7,11 @@ enum DeckCommand: Hashable, Codable {
     case previousWindow, swap, pair, stack
     case workset(UUID)
     case neighbor(Compass), zoom, gather, concentrate, favorite(Int), timeline
+    case grow, shrink
     static let favorites: [Self] = (1...9).map { .favorite($0) }
 
     static let general: [Self] = [.panel,.recovery,.library,.rules,.settings,.timeline]
-    static let movement: [Self] = [.nextDisplay,.previousDisplay,.here,.undo,.previousWindow,.swap,.pair,.stack,.zoom,.gather,.concentrate] + Compass.allCases.map { .neighbor($0) }
+    static let movement: [Self] = [.nextDisplay,.previousDisplay,.here,.undo,.previousWindow,.swap,.pair,.stack,.zoom,.grow,.shrink,.gather,.concentrate] + Compass.allCases.map { .neighbor($0) }
     static let tiling: [Self] = Tile.allCases.map { .tile($0) }
     static func all(_ library:[Workset]) -> [Self] {
         movement + tiling + general + favorites + library.map { .workset($0.id) }
@@ -19,6 +20,8 @@ enum DeckCommand: Hashable, Codable {
         switch self {
         case .neighbor(let side): return side.rawValue + " 창으로 전환"
         case .zoom: return "확대 / 원래 크기"
+        case .grow: return "창 키우기"
+        case .shrink: return "창 줄이기"
         case .gather: return "이 화면에 모두 모으기"
         case .concentrate: return "다른 창 최소화 / 복원"
         case .favorite(let n): return "앱 \(n)번 열기"
@@ -108,7 +111,7 @@ enum PointerDirection: Int, Codable, CaseIterable {
 }
 
 struct CommandMap: Equatable, Codable {
-    static let current = 2
+    static let current = 3
     var enabled = true
     var menuDrag = true
     var keys: [DeckCommand:KeyChord] = [
@@ -126,16 +129,22 @@ struct CommandMap: Equatable, Codable {
         .tile(.top):KeyChord(kVK_UpArrow), .tile(.bottom):KeyChord(kVK_DownArrow),
         .tile(.fill):KeyChord(kVK_Return), .tile(.center):KeyChord(kVK_ANSI_C),
         .tile(.topLeft):KeyChord(kVK_ANSI_U), .tile(.topRight):KeyChord(kVK_ANSI_I),
-        .tile(.bottomLeft):KeyChord(kVK_ANSI_J), .tile(.bottomRight):KeyChord(kVK_ANSI_K)
+        .tile(.bottomLeft):KeyChord(kVK_ANSI_J), .tile(.bottomRight):KeyChord(kVK_ANSI_K),
+        .grow:KeyChord(kVK_ANSI_Equal), .shrink:KeyChord(kVK_ANSI_Minus)
     ]
+    /// The revision a default key came with, where that was after the first ones.
+    static let arrival: [DeckCommand:Int] = [.grow:3, .shrink:3]
     func isDefaultPlacement(_ command:DeckCommand) -> Bool {
         keys[command] != nil && keys[command] == Self.placementKeys[command]
     }
-    /// Settings saved before placement keys existed gain them, except where a key is already taken.
+    /// Settings saved before a placement key existed gain it, except where the key is already taken.
+    /// A key that was there before and has been removed since stays removed.
     mutating func adoptPlacementKeys(_ reserved:[KeyChord]) {
         guard revision < Self.current else { return }
+        let known = revision
         revision = Self.current
-        for (command,key) in Self.placementKeys where keys[command] == nil && !keys.values.contains(key) && !reserved.contains(key) {
+        for (command,key) in Self.placementKeys where (Self.arrival[command] ?? 2) > known && keys[command] == nil
+            && !keys.values.contains(key) && !reserved.contains(key) {
             keys[command] = key
         }
     }

@@ -336,6 +336,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 panel.moveToPointerScreen()
             }
         }
+        if model.hold && panel.isVisible && !panel.isKeyWindow && Date() < model.keyUntil { panel.makeKey() }
         if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
             let pid = app.processIdentifier
             switch note.name {

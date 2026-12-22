@@ -84,7 +84,7 @@ extension DachsDeck {
 
     func checkCommands(_ check:(Bool,String) -> Void) {
         let map = CommandMap()
-        check(map.enabled && map.keys.count == 15 && Set(map.keys.values).count == 15,"placement works out of the box")
+        check(map.enabled && map.keys.count == 17 && Set(map.keys.values).count == 17,"placement works out of the box")
         check(map.keys.values.allSatisfy { $0.valid && Preferences().reservedKeys[$0] == nil },"default bindings are valid")
         check(!KeyChord(kVK_ANSI_G,optionKey).valid && !KeyChord(kVK_Escape).valid,"reject single modifiers and escape")
         let origin = CGPoint(x:-400,y:250)

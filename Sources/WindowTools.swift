@@ -61,9 +61,16 @@ struct Placed {
     let before:CGRect
 }
 
+/// Where the last placement meant a window to be, and where its app let it land.
+struct Aim {
+    let target:CGRect
+    let landed:CGRect
+}
+
 struct WindowSession {
     var aliases = [UUID:String]()
     var placed = [UUID:Placed]()
+    var aimed = [UUID:Aim]()
     var zoomed = [UUID:CGRect]()
     var minimized = [WindowItem]()
     var pair:LinkedPair?
@@ -86,8 +93,8 @@ extension DeckModel {
     func inspect(_ row:WindowItem) {
         guard row.launch == nil else { return }
         let window = holder(row)
-        // What was typed matched the tab, and may hide the window it belongs to.
-        if row.tab != nil { search("") }
+        // What was typed matched the tab, and may hide the window it belongs to. So does the list of tabs.
+        if row.tab != nil { search(""); if scope == .tabs { filter(.all) } }
         choose(window)
         aliasID = window.id
         aliasText = session.aliases[window.id] ?? ""

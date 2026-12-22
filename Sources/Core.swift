@@ -47,6 +47,46 @@ struct Display: Identifiable, Equatable {
     }
 }
 
+extension Display {
+    /// One step larger or smaller. Sides count in twelfths of the screen, the way tiles do, so two steps lead
+    /// from a half to two thirds. A side that rests on the edge of the screen stays there: a left half grows
+    /// to the right only. Nothing when the window is already as large or as small as it gets.
+    static func step(_ rect: CGRect, in area: CGRect, gap: CGFloat = 0, grow: Bool) -> CGRect? {
+        let width = area.width - gap, height = area.height - gap
+        guard width > 0, height > 0 else { return nil }
+        struct Side { var low: CGFloat, high: CGFloat, atLow: Bool, atHigh: Bool }
+        func side(_ low: CGFloat, _ high: CGFloat, _ from: CGFloat, _ length: CGFloat) -> Side {
+            let a = (low - gap - from) / length * 12, b = (high - from) / length * 12, near = 2 / length * 12
+            return Side(low:a,high:b,atLow:abs(a) <= near,atHigh:abs(b - 12) <= near)
+        }
+        let x = side(rect.minX,rect.maxX,area.minX,width), y = side(rect.minY,rect.maxY,area.minY,height)
+        let wide = x.atLow && x.atHigh, tall = y.atLow && y.atHigh
+        func move(_ s: Side, _ length: CGFloat, fixed: Bool) -> (start:CGFloat,span:CGFloat) {
+            // A window that spans the screen one way keeps doing so, unless it fills the screen and has to shrink.
+            guard !fixed else { return (0,12) }
+            let span = s.high - s.low, whole = span.rounded()
+            guard grow ? span < 12 - 0.01 : span > 3 + 0.01 else { return (max(0,min(s.low,12 - span)),min(span,12)) }
+            let onLine = abs(span - whole) * length / 12 <= 2
+            let next = min(12,max(3,onLine ? whole + (grow ? 1 : -1) : grow ? span.rounded(.up) : span.rounded(.down)))
+            let start = s.atLow && !s.atHigh ? 0 : s.atHigh && !s.atLow ? 12 - next : (s.low + s.high - next) / 2
+            return (min(max(0,start),12 - next),next)
+        }
+        let h = move(x,width,fixed:wide && !tall), v = move(y,height,fixed:tall && !wide)
+        let next = Tile.frame(CGRect(x:h.start/12,y:v.start/12,width:h.span/12,height:v.span/12),in:area,gap:gap)
+        let same = abs(next.minX-rect.minX) <= 1 && abs(next.minY-rect.minY) <= 1 && abs(next.width-rect.width) <= 1 && abs(next.height-rect.height) <= 1
+        return same ? nil : next
+    }
+    /// Where a window belongs that took another size than a step asked for: it keeps the sides the step kept,
+    /// or its centre. A window of fixed size therefore stays where it was instead of sliding along.
+    static func anchored(_ size: CGSize, target: CGRect, basis: CGRect) -> CGRect {
+        func start(_ low: CGFloat, _ high: CGFloat, _ from: CGFloat, _ to: CGFloat, _ length: CGFloat) -> CGFloat {
+            abs(low-from) < 3 ? low : abs(high-to) < 3 ? high-length : (from+to-length)/2
+        }
+        return CGRect(x:start(target.minX,target.maxX,basis.minX,basis.maxX,size.width).rounded(),
+                      y:start(target.minY,target.maxY,basis.minY,basis.maxY,size.height).rounded(),width:size.width,height:size.height)
+    }
+}
+
 enum Tile: String, CaseIterable, Identifiable, Codable {
     case left = "왼쪽 절반", right = "오른쪽 절반", fill = "화면 채우기", center = "가운데"
     case topLeft = "왼쪽 위", topRight = "오른쪽 위", bottomLeft = "왼쪽 아래", bottomRight = "오른쪽 아래"

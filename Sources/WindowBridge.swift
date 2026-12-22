@@ -84,6 +84,8 @@ struct Placement {
     var window: WindowItem
     var target: CGRect
     var timestamp = Date()
+    /// The frame a size step started from. Set only for such a step.
+    var basis: CGRect? = nil
 }
 
 struct ActionReport {
@@ -348,6 +350,13 @@ enum WindowBridge {
         move()
         return settled(node,target,from:start) ?? actual
     }
+    /// An app answered a size step with a size of its own. The position was meant for the size that was asked,
+    /// so move the window to where its own size keeps the same sides or centre.
+    static func keepAnchor(_ node: AXUIElement, after: CGRect, target: CGRect, basis: CGRect) -> CGRect {
+        let kept = Display.anchored(after.size,target:target,basis:basis)
+        guard abs(kept.minX-after.minX) >= 1 || abs(kept.minY-after.minY) >= 1 else { return after }
+        return setFrame(node,target:kept) ?? after
+    }
     static func close(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
         abs(lhs.minX-rhs.minX)<3 && abs(lhs.minY-rhs.minY)<3 && abs(lhs.width-rhs.width)<3 && abs(lhs.height-rhs.height)<3
     }
@@ -393,9 +402,13 @@ enum WindowBridge {
             let target = action.target
             guard !close(before, target) else { report.landed[row.id] = before; continue }
             report.previous.insert(Placement(window: row, target: before), at: 0)
-            guard let after = setFrame(node, target: target) else { report.errors.append(label+"배치를 확인할 수 없습니다"); continue }
+            guard var after = setFrame(node, target: target) else { report.errors.append(label+"배치를 확인할 수 없습니다"); continue }
+            if let basis = action.basis, !close(after,target) { after = keepAnchor(node,after:after,target:target,basis:basis) }
             report.landed[row.id] = after
-            if close(before, after) { report.errors.append(label+"이 창은 배치를 변경할 수 없습니다"); report.previous.removeFirst() }
+            if close(before, after) {
+                report.errors.append(label+(action.basis == nil ? "이 창은 배치를 변경할 수 없습니다" : "이 창은 크기를 더 바꿀 수 없습니다"))
+                report.previous.removeFirst()
+            }
             else if !close(after, target) {
                 // Fixed minimum window sizes can otherwise push a right or bottom tile off screen.
                 if let screen = Display.best(for: target, in: screens), screen.work.contains(target),

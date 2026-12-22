@@ -16,11 +16,22 @@ extension DeckModel {
     /// Runs once per keystroke. A word has to match the tab itself, or a browser's name would list all of its tabs.
     func findTabs() {
         let words = query.split(whereSeparator:\.isWhitespace).map(String.init)
-        guard options.tabs, !words.isEmpty, !tabs.isEmpty else { tabHits = []; return }
+        guard options.tabs, !tabs.isEmpty, scope == .tabs || !words.isEmpty else { tabHits = []; tabScores = [:]; return }
         var apps = [UUID:(names:[String],asked:Bool)]()
         for row in rows {
             let names = [row.app] + aliases(row)
             apps[row.id] = (names,Search.score(query,fields:names,loose:false) != nil)
+        }
+        if scope == .tabs {
+            // Asked for by name, all tabs are listed: the one a window shows too, and a browser's name finds its tabs.
+            let hits = tabs.compactMap { tab -> (tab:BrowserTab,score:Int)? in
+                guard let app = apps[tab.window],
+                      let score = Search.score(query,fields:[tab.title]+app.names,loose:false) else { return nil }
+                return (tab,score)
+            }.enumerated().sorted { $0.element.score != $1.element.score ? $0.element.score > $1.element.score : $0.offset < $1.offset }
+            tabScores = [:]
+            tabHits = hits.map(\.element.tab)
+            return
         }
         let hits = tabs.compactMap { tab -> (tab:BrowserTab,score:Int)? in
             guard !tab.current, let app = apps[tab.window],
@@ -33,10 +44,11 @@ extension DeckModel {
         tabScores = Dictionary(hits.map { ($0.tab.id,$0.score) },uniquingKeysWith:max)
         tabHits = hits.map(\.tab)
     }
-    /// Reads the tabs only once someone types. They are forgotten when the list closes, even if a scan is still under way.
+    /// Reads the tabs only once someone types or asks for all of them. They are forgotten when the list closes,
+    /// even if a scan is still under way.
     func loadTabs(again: Bool = false) {
         guard !demo, access, options.tabs, !tabsRead, panelVisible(),
-              !query.trimmingCharacters(in:.whitespaces).isEmpty else { return }
+              scope == .tabs || !query.trimmingCharacters(in:.whitespaces).isEmpty else { return }
         tabsRead = true
         tabsLoading = true
         tabsID += 1

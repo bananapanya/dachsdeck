@@ -305,7 +305,7 @@ private struct GeneralSettings:View {
                 toggle("나란히 놓은 두 창의 경계 함께 움직이기","",option(\.linked))
             }
             Section("창 목록") {
-                toggle("브라우저 탭도 검색","탭 제목은 검색할 때만 읽고 저장하지 않습니다.",option(\.tabs))
+                toggle("브라우저 탭도 검색","탭 제목은 검색하거나 ⌘3으로 탭을 모아 볼 때만 읽고 저장하지 않습니다.",option(\.tabs))
                 toggle("한 번 클릭으로 창 전환","",bind(\.singleClick)).disabled(model.demo)
                 Picker("화면 모드",selection:option(\.theme)) {
                     ForEach(DeckTheme.allCases,id:\.self) { Text($0.rawValue).tag($0) }

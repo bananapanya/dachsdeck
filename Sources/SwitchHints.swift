@@ -49,7 +49,7 @@ struct SwitchHints: View {
             hint("X","시작 창과 맞바꾸기")
             hint("M","다음 모니터")
             hint("⌫","배치 취소")
-            hint("N  H  W","최소화 · 앱 숨기기 · 창 닫기")
+            hint("N  H  W  Q","최소화 · 숨기기 · 닫기 · 앱 종료")
         }.padding(.bottom,12)
     }
     private func hint(_ key: String, _ text: String) -> some View {

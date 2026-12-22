@@ -112,6 +112,9 @@ extension DeckModel {
             if !repeated, let row = current {
                 manage(row,k == kVK_ANSI_W ? .close : k == kVK_ANSI_H ? .hide : .minimize)
             }
+        // Quits the selected app and goes on switching, as the ⌘Tab of macOS does. The list stays, so a key
+        // that is held a little too long never reaches the next app.
+        case kVK_ANSI_Q: if !repeated, let row = current { dismiss([row],quit:true,switching:true) }
         case kVK_Return, kVK_ANSI_KeypadEnter: release()
         case kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow:
             if !repeated { quick?.arrow(k,paired:shift) }

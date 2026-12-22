@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum Scope: String, CaseIterable {
-    case all = "전체", recovery = "숨은 창", same = "같은 앱"
+    case all = "전체", recovery = "숨은 창", same = "같은 앱", tabs = "탭"
 }
 
 enum Page { case welcome, deck, guide, settings, library, nameSet, rules, commands, inspector, timeline, advanced }
@@ -52,7 +52,7 @@ final class DeckModel: ObservableObject {
     @Published var demoExcluded = Set<UUID>()
     var automation = WindowAutomation()
     var panelVisible: () -> Bool = { false }
-    private var scanningBackground = false
+    var scanningBackground = false
     @Published var demoSlots = [Int:AppSlot]()
     @Published var rival: String?
     @Published var launchers = [WindowItem]()
@@ -65,6 +65,14 @@ final class DeckModel: ObservableObject {
     var tabsID = 0
     /// The self-check replaces this, so it never touches a real browser.
     var readTabs: ([WindowItem],[BrowserTab]) -> (tabs:[BrowserTab],complete:Bool) = { WindowBridge.tabs($0,known:$1) }
+    /// Windows that were asked to close. Their apps need a moment, so a scan in between must not list them again.
+    var leaving = Set<UUID>()
+    /// Windows that should be gone by the next scan. One that is still there gets a note.
+    var unconfirmed = Set<UUID>()
+    /// While a switch goes on after quitting an app, the list takes the keys back from the app that follows.
+    var keyUntil = Date.distantPast
+    /// The self-check replaces this: its own windows have to be closed on the main thread.
+    var closeWindow: (WindowItem) -> Bool = { WindowBridge.requestClose($0) }
     var catalog = [InstalledApp]()
     var catalogDate = Date.distantPast
     var catalogBusy = false
@@ -155,6 +163,8 @@ final class DeckModel: ObservableObject {
         return subjects.first?.screen(screens) ?? screens.first(where: { $0.id == mouseScreenID }) ?? screens.first
     }
     var filtered: [WindowItem] {
+        // Every open tab, in the order of its window. A window is not listed here, so nothing else mixes in.
+        if scope == .tabs { return tabRows }
         var items = switchCandidates(candidates(scope))
         if let filling {
             items.removeAll { $0.id == filling.anchor.id || $0.full || $0.remembered }
@@ -183,13 +193,22 @@ final class DeckModel: ObservableObject {
         case .all: return rows
         case .recovery: return rows.filter { $0.recoverable(screens) }
         case .same: return rows.filter { $0.pid == (samePID ?? current?.pid) }
+        case .tabs: return []
         }
     }
     func filter(_ s: Scope) {
         hold = false
+        if s == .tabs {
+            guard options.tabs else { feedback("설정 → 일반에서 ‘브라우저 탭도 검색’을 켜면 탭을 볼 수 있습니다"); return }
+            // Tabs are not placed together, so a group chosen before would be placed unseen.
+            if !marked.isEmpty { clearGroup() }
+            filling = nil
+        }
         if s == .same { samePID = current?.pid ?? frontPID ?? rows.first?.pid }
         else { samePID = nil }
         scope = s
+        findTabs()
+        loadTabs()
         selected = filtered.first?.id
         destination = nil
         focus()
@@ -279,6 +298,8 @@ final class DeckModel: ObservableObject {
             excludedWindows = []
             reach = ControlReach()
             forgetTabs()
+            leaving = []
+            unconfirmed = []
             rows = []
             undoStack = []
             sessionUndo = []
@@ -404,7 +425,8 @@ final class DeckModel: ObservableObject {
         }
     }
 
-    func acceptScan(_ result: [WindowItem]) {
+    func acceptScan(_ found: [WindowItem]) {
+        let result = leaving.isEmpty ? found : found.filter { !leaving.contains($0.id) }
         loading = false
         let wasEmpty = rows.isEmpty
         if hold && !wasEmpty {
@@ -446,11 +468,25 @@ final class DeckModel: ObservableObject {
         }
         if hold { syncPanel() }
         if quick?.waiting == true { release() }
+        if !unconfirmed.isEmpty {
+            let stuck = result.first { unconfirmed.contains($0.id) }
+            unconfirmed = []
+            if let stuck { feedback("‘\(stuck.app)’ 창이 아직 열려 있습니다 · 저장 여부를 묻고 있을 수 있습니다") }
+        }
     }
 
     func didHide() {
         recording = nil
         filling = nil
+        // The list closed before the look that follows a close. Take it now, or the next list starts with that window.
+        if !leaving.isEmpty && !demo {
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { [weak self] in
+                guard let self, !self.panelVisible() else { return }
+                self.refresh(background:true)
+            }
+        }
+        leaving = []
+        unconfirmed = []
         forgetTabs()
         guard demo else { return }
         demo = false
@@ -565,7 +601,7 @@ final class DeckModel: ObservableObject {
                 old.append(Placement(window: row, target: row.bounds))
                 for j in rows.indices where rows[j].pid == row.pid { rows[j].hidden = false }
                 rows[i].minimized = false
-                if !focusOnly { rows[i].bounds = action.target; settle(action.window,tile,landed:action.target) }
+                if !focusOnly { rows[i].bounds = action.target; settle(action,tile,landed:action.target) }
             }
             if let tab { showSample(tab) }
             if reverting { undoStack.removeLast() }
@@ -592,7 +628,7 @@ final class DeckModel: ObservableObject {
                 self.busy = false
                 guard self.access else { return }
                 if !focusOnly {
-                    for action in actions { self.settle(action.window,tile,landed:result.landed[action.window.id]) }
+                    for action in actions { self.settle(action,tile,landed:result.landed[action.window.id]) }
                 }
                 if reverting {
                     _ = self.undoStack.popLast()
@@ -613,9 +649,13 @@ final class DeckModel: ObservableObject {
             }
         }
     }
-    private func settle(_ row:WindowItem, _ tile:Tile?, landed:CGRect?) {
+    private func settle(_ action:Placement, _ tile:Tile?, landed:CGRect?) {
+        let row = action.window
         if let tile, let landed { notePlaced(row,tile:tile,before:row.bounds,landed:landed) }
         else { session.placed[row.id] = nil }
+        // An app that rounds sizes to its own grid lands close by. One that refused the size did not take the aim.
+        let took = landed.map { abs($0.width-action.target.width) <= 24 && abs($0.height-action.target.height) <= 24 } == true
+        session.aimed[row.id] = took ? landed.map { Aim(target:action.target,landed:$0) } : nil
     }
     func remember(_ changes:[Placement]) {
         undoStack.append(changes)
@@ -765,6 +805,14 @@ extension DeckModel {
             guard let next = direction.nearest(to:row,in:candidates) else { commandNotice("이 방향에 창 없음"); return }
             run([Placement(window:next,target:next.bounds)],focusOnly:true)
         case .zoom: zoom(row,on:display)
+        case .grow,.shrink:
+            // A terminal lands beside the line it was sent to, on its own grid of letters. Count on from the line,
+            // or the next step would ask for the same size again and the sides would no longer count as on the edge.
+            let from = session.aimed[row.id].flatMap { WindowBridge.close($0.landed,bounds) ? $0.target : nil } ?? bounds
+            guard let target = Display.step(from,in:display.work,gap:gap,grow:command == .grow) else {
+                commandNotice(command == .grow ? "더 키울 수 없습니다" : "더 줄일 수 없습니다"); return
+            }
+            run([Placement(window:row,target:target,basis:from)])
         case .tile(let tile):
             let (next,target) = repeated(tile,row,on:display)
             placeSingle(Placement(window:row,target:target),tile:next,on:display)

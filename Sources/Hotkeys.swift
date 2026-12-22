@@ -94,7 +94,6 @@ extension DeckModel {
         if hold && cmd && switchCycle == .command {
             if k == kVK_Tab { cycleKey(shift ? -1 : 1); return true }
             if k == kVK_Escape { goBack(); return true }
-            if k == kVK_ANSI_Q { return true }
             if switchKey(k,shift:shift,repeated:e.isARepeat) { return true }
         }
         if cmd && k == kVK_ANSI_Q { NSApp.terminate(nil); return true }
@@ -147,6 +146,7 @@ extension DeckModel {
             case kVK_ANSI_0: filter(.all)
             case kVK_ANSI_1: filter(.recovery)
             case kVK_ANSI_2: filter(.same)
+            case kVK_ANSI_3: filter(.tabs)
             case kVK_ANSI_X where shift: swapGroup()
             case kVK_ANSI_Z: undo()
             case kVK_ANSI_F: executeDirect(.concentrate)
@@ -158,7 +158,8 @@ extension DeckModel {
             case kVK_ANSI_S: beginSave()
             case kVK_ANSI_B: openLibrary()
             case kVK_Return, kVK_ANSI_KeypadEnter: if let row = current, !multiple { bringHere(row) }
-            case kVK_ANSI_W: cancel()
+            // Held a moment too long, this would close one window after another.
+            case kVK_ANSI_W: if !shift { cancel() } else if !e.isARepeat { closeSelection() }
             case kVK_ANSI_M:
                 guard screens.count > 1, let i = screens.firstIndex(where: { $0.id == targetDisplay?.id }) else {
                     feedback("연결된 다른 모니터 없음"); return true

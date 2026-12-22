@@ -174,6 +174,7 @@ extension DachsDeck {
         checkEveryday(check)
         checkPermission(check)
         checkTabs(check)
+        checkTidy(check)
         checkTyping(check)
         InputChecks.scroll(check)
         InputChecks.settings(check)
@@ -199,7 +200,7 @@ extension DachsDeck {
         print(path.path, rep.pixelsWide, rep.pixelsHigh)
     }
     private func render(_ folder: URL, index: Int) {
-        let names = ["Welcome","DachsDeck","Group","Guide","SwitchSettings","Worksets","Rescue","QuickSwitch","Swap","Rules","Pair","Shortcuts","Gestures","Scroll","MacKeys","Advanced","Inspector","Ratio","Timeline","Light","Fill","Profile","Overview","Aero","Strip","Single","Icons","List","Grouped","Settings","Permission","Tabs"]
+        let names = ["Welcome","DachsDeck","Group","Guide","SwitchSettings","Worksets","Rescue","QuickSwitch","Swap","Rules","Pair","Shortcuts","Gestures","Scroll","MacKeys","Advanced","Inspector","Ratio","Timeline","Light","Fill","Profile","Overview","Aero","Strip","Single","Icons","List","Grouped","Settings","Permission","Tabs","AllTabs"]
         DispatchQueue.main.asyncAfter(deadline:.now()+0.25) {
             guard let view = self.panel.contentView else { exit(2) }
             self.savePreview(view,to:folder.appendingPathComponent(names[index]+".png"))
@@ -315,6 +316,10 @@ extension DachsDeck {
                 self.model.show(preview:true)
                 self.model.search("교토")
                 self.model.step(1)
+            case 31:
+                self.model.search("")
+                self.model.filter(.tabs)
+                self.model.step(4)
             default: self.renderShortcutGuide(folder); return
             }
             self.render(folder,index:index+1)

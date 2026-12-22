@@ -12,11 +12,16 @@ struct WindowLine: View {
     private var detail: String {
         if row.launch != nil { return row.bundleID.flatMap { model.reach.blocked[$0] } == nil ? "열린 창 없음" : "허용되지 않아 창을 볼 수 없음" }
         let screen = row.screen(model.screens)?.name
-        return model.screens.count > 1 ? row.app + (screen.map { " — " + $0 } ?? "") : row.app
+        let place = model.screens.count > 1 ? row.app + (screen.map { " — " + $0 } ?? "") : row.app
+        // Among all tabs, the window tells apart two that share a name.
+        if model.scope == .tabs, let tab = row.tab, !tab.current, let window = model.rows.first(where:{ $0.id == tab.window }) {
+            return place + " · " + model.name(window)
+        }
+        return place
     }
     private var note: String? {
         if row.launch != nil { return "앱 열기" }
-        if row.tab != nil { return "탭" }
+        if let tab = row.tab { return model.scope != .tabs ? "탭" : tab.current ? "보는 중" : nil }
         if model.quick?.origin == row.id { return "시작 창" }
         return row.status(model.screens)
     }
@@ -121,7 +126,7 @@ struct WindowLine: View {
         Divider()
         Button("최소화") { model.manage(row,.minimize) }.disabled(row.minimized || row.full)
         Button("앱 숨기기") { model.manage(row,.hide) }.disabled(row.hidden)
-        Button("창 닫기") { model.manage(row,.close) }
+        Button("창 닫기") { model.dismiss([row]) }
         Menu("이 앱의 모든 창") {
             Button("최소화") { model.manageGroup(row,collapse:true,appOnly:true) }
             Button("복원") { model.manageGroup(row,collapse:false,appOnly:true) }
@@ -129,6 +134,7 @@ struct WindowLine: View {
         Button(model.session.minimized.isEmpty ? "다른 창 최소화" : "다른 창 복원") {
             model.clearGroup(); model.choose(row); model.executeDirect(.concentrate)
         }
+        Button("‘\(row.app)’ 종료") { model.dismiss([row],quit:true) }
         Divider()
         Button(model.windowExcluded(row) ? "창 전환에 다시 표시" : "창 전환에서 이 창 제외") {
             model.toggleWindowExclusion(row)
@@ -177,24 +183,30 @@ struct WindowList: View {
             Spacer()
             if model.loading { ProgressView().controlSize(.small) }
         } else {
-            ForEach(Scope.allCases, id: \.self) { scope in
+            ForEach(Scope.allCases.filter { $0 != .tabs || model.options.tabs }, id: \.self) { scope in
                 let active = model.scope == scope
                 Button { model.filter(scope) } label: {
                     HStack(spacing:4) {
                         Text(scope.rawValue).fontWeight(active ? .semibold : .regular)
-                        Text("\(model.candidates(scope).count)").monospacedDigit().foregroundStyle(Color.faint)
+                        // Tabs are not read until someone asks, so there is no number to show before.
+                        if scope != .tabs { Text("\(model.candidates(scope).count)").monospacedDigit().foregroundStyle(Color.faint) }
+                        else if active && !model.tabsLoading { Text("\(model.tabHits.count)").monospacedDigit().foregroundStyle(Color.faint) }
                     }.foregroundStyle(active ? Color.primary : Color.muted).frame(height:30).contentShape(Rectangle())
                 }.buttonStyle(.plain).focusable(false).accessibilityAddTraits(active ? .isSelected : [])
             }
             Spacer()
             if model.loading { ProgressView().controlSize(.mini) }
-            if model.marked.isEmpty { WindowOrderMenu(model:model) }
+            // Tabs keep the order of their windows.
+            if model.scope == .tabs { EmptyView() }
+            else if model.marked.isEmpty { WindowOrderMenu(model:model) }
             else { Button("\(model.marked.count)개 선택 해제",action:model.clearGroup).controlSize(.small) }
         }
     }
     private var empty: some View {
         VStack(spacing:10) {
-            Text(model.loading ? "창을 읽는 중" : model.tabsLoading && model.scope == .all ? "탭을 읽는 중" : model.scope == .recovery && model.query.isEmpty ? "숨거나 최소화된 창이 없습니다" : "일치하는 \(model.searchName) 없음")
+            Text(model.loading ? "창을 읽는 중" : model.tabsLoading && (model.scope == .all || model.scope == .tabs) ? "탭을 읽는 중"
+                 : model.scope == .tabs ? (model.query.isEmpty ? "열린 브라우저 탭이 없습니다" : "일치하는 탭 없음")
+                 : model.scope == .recovery && model.query.isEmpty ? "숨거나 최소화된 창이 없습니다" : "일치하는 \(model.searchName) 없음")
                 .font(.system(size:13)).foregroundStyle(Color.muted)
             if !model.loading && (model.scope != .all || !model.query.isEmpty) {
                 Button("모든 창 보기") { model.search(""); model.filter(.all); model.refresh() }
@@ -402,7 +414,8 @@ struct DeckView: View {
         else if let rival = model.rival, !model.demo, !model.keysShared {
             Button("\(rival) 실행 중 · 배치 단축키는 \(rival)에 맡겨 둠") { model.selectSettings(.input(.shortcuts)) }.buttonStyle(.plain)
         } else if model.current?.tab != nil { Text("↩ 탭으로 전환    ⌘←→ 전환하고 좌우 배치") }
-        else { Text(model.current?.launch != nil ? "↩ 열기    ⌘←→ 열고 좌우 배치" : "⇧↩ 여러 창 선택    ⌘←→ 좌우 배치") }
+        else if model.multiple { Text("↩ 함께 배치    ⌘⇧W 선택한 창 닫기") }
+        else { Text(model.current?.launch != nil ? "↩ 열기    ⌘←→ 열고 좌우 배치" : "⇧↩ 여러 창 선택    ⌘←→ 좌우 배치    ⌘⇧W 닫기") }
     }
     private var footer: some View {
         HStack(spacing: 14) {

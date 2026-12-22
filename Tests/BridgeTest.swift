@@ -243,6 +243,34 @@ struct LocalAX {
                 await settle()
                 print("Simulated app launch, real AX placement: OK")
                 print("AX two windows, 1:2 split, 8pt gap, restore: OK (cross-display: \(destination.id != source.id))")
+                // A size step on a window that will not take the size: it stays instead of sliding along.
+                let rigid = TestWindow(contentRect:NSRect(x:300,y:300,width:320,height:200),styleMask:[.titled],backing:.buffered,defer:false)
+                rigid.title = "DachsDeck AX 고정 크기 창"
+                rigid.ignoresMouseEvents = true
+                rigid.alphaValue = 0
+                rigid.animationBehavior = .none
+                rigid.orderBack(nil)
+                await settle()
+                guard let fixed = WindowBridge.windows(info,old:[]).first(where:{ $0.title == rigid.title }), let fixedNode = fixed.ax,
+                      let rest = WindowBridge.frame(fixedNode) else { print("FAIL: fixed-size window not read"); exit(26) }
+                let larger = rest.insetBy(dx:-44,dy:-30)
+                guard let moved = WindowBridge.setFrame(fixedNode,target:larger), moved.size == rest.size, moved.origin != rest.origin else {
+                    print("FAIL: a fixed-size window was expected to move without resizing"); exit(27)
+                }
+                guard WindowBridge.keepAnchor(fixedNode,after:moved,target:larger,basis:rest) == rest, WindowBridge.frame(fixedNode) == rest else {
+                    print("FAIL: fixed-size window did not return",rest,WindowBridge.frame(fixedNode) as Any); exit(28)
+                }
+                rigid.orderOut(nil)
+                // One that takes only part of the size keeps the side that rested on its place.
+                second.maxSize = NSSize(width:second.frame.width+20,height:10000)
+                guard let start = WindowBridge.frame(rightNode) else { exit(29) }
+                let wider = CGRect(x:start.minX-60,y:start.minY,width:start.width+60,height:start.height)
+                guard let partly = WindowBridge.setFrame(rightNode,target:wider), abs(partly.width-start.width-20) < 3 else {
+                    print("FAIL: size limit not applied"); exit(29)
+                }
+                let held = WindowBridge.keepAnchor(rightNode,after:partly,target:wider,basis:start)
+                guard abs(held.maxX-start.maxX) < 1, abs(held.width-start.width-20) < 3 else { print("FAIL: right side not kept",start,held); exit(30) }
+                print("AX size step, fixed size stays and limited size keeps its side: OK")
                 guard WindowBridge.requestClose(right) else { print("FAIL: AX close button"); exit(17) }
                 await settle()
                 guard !second.isVisible, first.isVisible else { print("FAIL: closed wrong window"); exit(18) }
