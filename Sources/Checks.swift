@@ -176,6 +176,7 @@ extension DachsDeck {
         checkTabs(check)
         checkTidy(check)
         checkTyping(check)
+        checkFlow(check)
         InputChecks.scroll(check)
         InputChecks.settings(check)
         MenuShortcuts.check(check)
@@ -200,7 +201,7 @@ extension DachsDeck {
         print(path.path, rep.pixelsWide, rep.pixelsHigh)
     }
     private func render(_ folder: URL, index: Int) {
-        let names = ["Welcome","DachsDeck","Group","Guide","SwitchSettings","Worksets","Rescue","QuickSwitch","Swap","Rules","Pair","Shortcuts","Gestures","Scroll","MacKeys","Advanced","Inspector","Ratio","Timeline","Light","Fill","Profile","Overview","Aero","Strip","Single","Icons","List","Grouped","Settings","Permission","Tabs","AllTabs"]
+        let names = ["Welcome","DachsDeck","Group","Guide","SwitchSettings","Worksets","Rescue","QuickSwitch","Swap","Rules","Pair","Shortcuts","Gestures","Scroll","MacKeys","Advanced","Inspector","Ratio","Timeline","Light","Fill","Profile","Overview","Aero","Strip","Single","Icons","List","Grouped","Settings","Permission","Tabs","AllTabs","Spread","AppSwitch"]
         DispatchQueue.main.asyncAfter(deadline:.now()+0.25) {
             guard let view = self.panel.contentView else { exit(2) }
             self.savePreview(view,to:folder.appendingPathComponent(names[index]+".png"))
@@ -320,6 +321,21 @@ extension DachsDeck {
                 self.model.search("")
                 self.model.filter(.tabs)
                 self.model.step(4)
+            case 32:
+                let m = self.model
+                m.show(preview:true)
+                m.rows[0].minimized = false
+                m.rows[3].bounds.origin.x = 640
+                m.choose(m.rows[1])
+                m.spreadPreview = true
+            case 33:
+                let m = self.model
+                self.panel.appearance = NSAppearance(named:.darkAqua)
+                m.show(preview:true)
+                m.demoOptions = DeckOptions()
+                m.choose(m.rows[0])
+                m.cycleKey(1,sameApp:true)
+                self.panel.setContentSize(SwitchStyle.overview.size(in:CGSize(width:1100,height:690),count:m.filtered.count))
             default: self.renderShortcutGuide(folder); return
             }
             self.render(folder,index:index+1)

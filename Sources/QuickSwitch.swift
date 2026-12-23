@@ -39,7 +39,8 @@ extension DeckModel {
         case .all: return items
         case .visible: return items.filter { !$0.recoverable(screens) }
         case .same:
-            guard let pid = originWindow?.pid else { return [] }
+            // An app whose windows are all minimized has none in front, yet these are the ones to bring back.
+            guard let pid = originWindow?.pid ?? (quick.origin == nil ? frontPID : nil) else { return [] }
             return items.filter { $0.pid == pid }
         case .display: return items.filter { $0.screen(screens)?.id == mouseScreenID }
         }
@@ -56,22 +57,29 @@ extension DeckModel {
     }
 
     // The window in front at the start stays the partner even after multiple Tab presses.
-    func beginSwitch(_ delta: Int, origin: WindowItem?) {
+    func beginSwitch(_ delta: Int, origin: WindowItem?, sameApp: Bool = false) {
         message = ""
         destination = nil
         filling = nil
         expandedApps = []
-        quick = QuickSwitch(origin:origin?.id,scope:options.displayOnly ? .display : .all)
+        quick = QuickSwitch(origin:origin?.id,scope:sameApp ? .same : options.displayOnly ? .display : .all)
         selected = origin?.id
         step(delta)
     }
-    func cycleKey(_ delta: Int) {
+    /// `sameApp` is the key above Tab: only the windows of the app the switch started from.
+    func cycleKey(_ delta: Int, sameApp: Bool = false) {
         if quick?.waiting == true { hold = false }
+        if hold, sameApp, quick?.scope != .same {
+            // Pressed during a switch among all windows, it narrows that switch instead of starting another.
+            quick?.scope = .same
+            if !filtered.contains(where:{ $0.id == selected }) { selected = filtered.first { $0.id == quick?.origin }?.id }
+            syncPanel()
+        }
         if hold || !marked.isEmpty || !query.isEmpty || scope != .all {
             step(delta)
         } else {
             let origin = demo ? current : frontWindow
-            beginSwitch(delta, origin:origin)
+            beginSwitch(delta, origin:origin, sameApp:sameApp)
         }
     }
     var switchScreen: Display? {

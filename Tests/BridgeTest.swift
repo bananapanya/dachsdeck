@@ -260,6 +260,19 @@ struct LocalAX {
                 guard WindowBridge.keepAnchor(fixedNode,after:moved,target:larger,basis:rest) == rest, WindowBridge.frame(fixedNode) == rest else {
                     print("FAIL: fixed-size window did not return",rest,WindowBridge.frame(fixedNode) as Any); exit(28)
                 }
+                // Sent to the middle at a size it will not take, it rests in the middle at the size it has.
+                if let work = Display.best(for:rest,in:screens)?.work {
+                    let roomy = Tile.frame(Tile.center.unit,in:work,gap:0)
+                    let middle = Display.fit(rest.size,around:CGPoint(x:work.midX,y:work.midY),in:work)
+                    guard let off = WindowBridge.setFrame(fixedNode,target:roomy), off.size == rest.size, !WindowBridge.close(off,middle) else {
+                        print("FAIL: a fixed-size window was expected to rest at the corner of the larger frame"); exit(31)
+                    }
+                    let landed = WindowBridge.keepMiddle(fixedNode,after:off,target:roomy,screens:screens)
+                    guard WindowBridge.close(landed,middle), WindowBridge.frame(fixedNode).map({ WindowBridge.close($0,middle) }) == true else {
+                        print("FAIL: fixed-size window not in the middle",middle,landed,WindowBridge.frame(fixedNode) as Any); exit(31)
+                    }
+                    print("AX centre at a size the window will not take, rests in the middle: OK")
+                }
                 rigid.orderOut(nil)
                 // One that takes only part of the size keeps the side that rested on its place.
                 second.maxSize = NSSize(width:second.frame.width+20,height:10000)

@@ -18,6 +18,9 @@ enum CycleKey: String, CaseIterable, Codable {
     case option = "⌥ Tab", command = "⌘ Tab", extra = "⌃⌥ Tab", off = "사용 안 함"
     var flags: Int { self == .command ? cmdKey : self == .extra ? controlKey | optionKey : optionKey }
     var releaseFlag: NSEvent.ModifierFlags { self == .command ? .command : .option }
+    /// The same modifiers with the key above Tab walk through the windows of the app in front.
+    /// macOS already does that with ⌘`, so there is none while ⌘Tab is the switch key.
+    var appKey: String? { self == .option ? "⌥ `" : self == .extra ? "⌃⌥ `" : nil }
 }
 
 struct Preferences: Equatable, Codable {
@@ -26,6 +29,8 @@ struct Preferences: Equatable, Codable {
     var rescue = true
     var shortcutGuide: Bool? // Missing in older preferences and their input backups.
     var guideEnabled: Bool { shortcutGuide ?? true }
+    /// True while the key above Tab starts a switch between the windows of one app from anywhere.
+    var appCycle: Bool { cycle.appKey != nil && options?.appCycle ?? false }
     var quiet = true
     var singleClick = false
     var gap = 0
@@ -183,7 +188,8 @@ extension DeckModel {
         if old.options != prefs.options { appearanceChanged() }
         if old.search != prefs.search || old.cycle != prefs.cycle || old.rescue != prefs.rescue ||
             old.guideEnabled != prefs.guideEnabled || old.commands != prefs.commands || old.slots != prefs.slots ||
-            old.options?.grab != prefs.options?.grab || old.options?.shareKeys != prefs.options?.shareKeys { syncHotkeys() }
+            old.options?.grab != prefs.options?.grab || old.options?.shareKeys != prefs.options?.shareKeys ||
+            old.appCycle != prefs.appCycle { syncHotkeys() }
         else if old.scroll != prefs.scroll { syncScroll() }
     }
 }

@@ -86,6 +86,8 @@ struct Placement {
     var timestamp = Date()
     /// The frame a size step started from. Set only for such a step.
     var basis: CGRect? = nil
+    /// Meant for the middle of the screen. A window that will not take the size stays in the middle as it is.
+    var centered = false
 }
 
 struct ActionReport {
@@ -360,8 +362,17 @@ enum WindowBridge {
     static func close(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
         abs(lhs.minX-rhs.minX)<3 && abs(lhs.minY-rhs.minY)<3 && abs(lhs.width-rhs.width)<3 && abs(lhs.height-rhs.height)<3
     }
-    static func perform(_ actions: [Placement], focusOnly: Bool, screens: [Display],
-                        exchange: Bool = false, quiet: Bool = false, tab: AXUIElement? = nil) -> ActionReport {
+    /// A window meant for the middle that did not take the size: it goes to the middle with the size it has,
+    /// instead of resting where the corner of the larger frame would have been.
+    static func keepMiddle(_ node: AXUIElement, after: CGRect, target: CGRect, screens: [Display]) -> CGRect {
+        let middle = Display.fit(after.size,around:CGPoint(x:target.midX,y:target.midY),
+                                 in:Display.best(for:target,in:screens)?.work ?? target)
+        return close(after,middle) ? after : setFrame(node,target:middle) ?? after
+    }
+    /// `still` leaves the order of the windows alone: only `lead` comes forward, and only if it is not in front.
+    /// That is for windows already in view, where raising each one would flash through all of their apps.
+    static func perform(_ actions: [Placement], focusOnly: Bool, screens: [Display], exchange: Bool = false,
+                        quiet: Bool = false, tab: AXUIElement? = nil, still: Bool = false, lead: UUID? = nil) -> ActionReport {
         dispatchPrecondition(condition: .notOnQueue(.main))
         var report = ActionReport()
         guard permitted else { report.errors.append("창을 움직일 권한이 없습니다"); return report }
@@ -389,7 +400,7 @@ enum WindowBridge {
                 }
                 guard row.canAutoPlace, let app = NSRunningApplication(processIdentifier:row.pid),
                       !app.isTerminated, !app.isHidden, (value(node,kAXMinimizedAttribute) as? Bool) != true else { continue }
-            } else if actions.count != 1 || !isFocused(row) {
+            } else if still ? row.id == lead && !isFocused(row) : actions.count != 1 || !isFocused(row) {
                 if let error = bringForward(row, delay: !focusOnly) { report.errors.append(label+error); continue }
             }
             guard !focusOnly else { continue }
@@ -404,9 +415,11 @@ enum WindowBridge {
             report.previous.insert(Placement(window: row, target: before), at: 0)
             guard var after = setFrame(node, target: target) else { report.errors.append(label+"배치를 확인할 수 없습니다"); continue }
             if let basis = action.basis, !close(after,target) { after = keepAnchor(node,after:after,target:target,basis:basis) }
+            else if action.centered, !close(after,target) { after = keepMiddle(node,after:after,target:target,screens:screens) }
             report.landed[row.id] = after
             if close(before, after) {
-                report.errors.append(label+(action.basis == nil ? "이 창은 배치를 변경할 수 없습니다" : "이 창은 크기를 더 바꿀 수 없습니다"))
+                report.errors.append(label+(action.basis != nil ? "이 창은 크기를 더 바꿀 수 없습니다"
+                                           : action.centered ? "이 창은 크기를 바꿀 수 없습니다" : "이 창은 배치를 변경할 수 없습니다"))
                 report.previous.removeFirst()
             }
             else if !close(after, target) {

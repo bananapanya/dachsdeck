@@ -27,6 +27,9 @@ struct DeckOptions:Equatable, Codable {
     var shareKeys = false
     /// Offer browser tabs in search.
     var tabs = true
+    /// Start a switch between the windows of the app in front with the key above Tab. Off until chosen, because
+    /// ⌥` is also how a backtick is typed in Korean. During a switch the key narrows it either way.
+    var appCycle = false
 }
 extension DeckOptions {
     init(from decoder:Decoder) throws {
@@ -44,6 +47,7 @@ extension DeckOptions {
         grab = c.value(.grab,or:grab)
         shareKeys = c.value(.shareKeys,or:shareKeys)
         tabs = c.value(.tabs,or:tabs)
+        appCycle = c.value(.appCycle,or:appCycle)
     }
 }
 
@@ -219,6 +223,40 @@ extension DeckModel {
         else { run(moves) }
     }
 
+    /// Where the windows of one screen go when they share it side by side: the screen of the given window, or the
+    /// one under the pointer. The given window comes first and so gets one of the largest places.
+    /// `left` counts the windows that stay as they are, because more would each be too small.
+    func spreadPlan(_ focused:WindowItem?, windows:[WindowItem], on screen:Display? = nil) -> (moves:[Placement],left:Int)? {
+        let pointer = screens.first { $0.id == mouseScreenID }
+        guard focused?.full != true,
+              let display = screen ?? focused.flatMap({ $0.launch == nil ? $0.screen(screens) : nil }) ?? pointer ?? screens.first else { return nil }
+        var list = windows.filter {
+            $0.canAutoPlace && $0.screen(screens)?.id == display.id && (demo || $0.rank < 100000) && !excludedFromSwitch($0)
+        }
+        if let focused, let index = list.firstIndex(where:{ $0.id == focused.id }) { list.insert(list.remove(at:index),at:0) }
+        guard list.count >= 2 else { return nil }
+        let chosen = Array(list.prefix(Self.spreadLimit))
+        let units = Tile.spread(chosen.count,portrait:display.work.height > display.work.width)
+        return (zip(chosen,units).map { Placement(window:$0,target:Tile.frame($1,in:display.work,gap:gap)) },list.count - chosen.count)
+    }
+    func spread(_ focused:WindowItem?, windows:[WindowItem], on screen:Display? = nil) {
+        guard focused?.full != true else { commandNotice("전체 화면을 먼저 종료하세요"); return }
+        guard let plan = spreadPlan(focused,windows:windows,on:screen) else {
+            commandNotice("이 화면에 나란히 놓을 창이 두 개 이상 필요합니다"); return
+        }
+        // They are in view already. Raising each would flash through every app on the screen, so only the window
+        // this was asked for comes forward. Without one, as when it is left out of switching, the front stays as it is.
+        run(plan.moves,still:true,lead:focused.flatMap { $0.id == plan.moves.first?.window.id ? $0.id : nil })
+        if plan.left > 0 { commandNotice("앞쪽 창 \(plan.moves.count)개만 정리 · 나머지 \(plan.left)개는 그대로 둠") }
+    }
+    /// The same for the list, where the screen is the one its picture shows.
+    var listSpread: [Placement]? {
+        guard !hold, filling == nil else { return nil }
+        return spreadPlan(subject,windows:rows,on:targetDisplay)?.moves
+    }
+    /// More windows than this would each be too small to use.
+    static let spreadLimit = 9
+
     func placement(_ row:WindowItem) -> Placed? {
         guard let last = session.placed[row.id], WindowBridge.close(last.frame,row.bounds) else { return nil }
         return last
@@ -231,7 +269,20 @@ extension DeckModel {
     /// Pressing the same placement key again: ½ → ⅔ → ⅓, and fill → the size before it.
     func repeated(_ tile:Tile, _ row:WindowItem, on display:Display) -> (Tile?,CGRect) {
         if let last = placement(row) {
-            if tile == .fill && last.tile == .fill && Display.best(for:last.before,in:screens) != nil { return (nil,last.before) }
+            // A window that filled its screen before as well, as one zoomed by hand, has no other size to return to.
+            if tile == .fill && last.tile == .fill, let home = Display.best(for:last.before,in:screens),
+               Tile.match(last.before,in:home.work,gap:gap) != .fill {
+                // A window that was sent to another display since gets its size back there, not on the old one.
+                let here = row.screen(screens)
+                return (nil,here.map { $0.id == home.id ? last.before : $0.transfer(last.before,from:home) } ?? last.before)
+            }
+            if tile == .center && last.tile == .center {
+                // Centered once more, the window takes a roomy size in the middle, and then its own size again.
+                let roomy = Tile.frame(Tile.center.unit,in:display.work,gap:gap)
+                let own = Display.fit(last.before.size,around:CGPoint(x:display.work.midX,y:display.work.midY),in:display.work)
+                // Told by its own size: a window that takes less than the roomy size still goes back from there.
+                return (.center,WindowBridge.close(last.frame,own) ? roomy : own)
+            }
             for ring in [[Tile.left,.wide,.one],[.right,.wideRight,.three]] where ring[0] == tile {
                 if let i = ring.firstIndex(of:last.tile) {
                     let next = ring[(i+1) % ring.count]

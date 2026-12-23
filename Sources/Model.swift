@@ -23,6 +23,8 @@ final class DeckModel: ObservableObject {
     @Published var widthText = ""
     @Published var heightText = ""
     @Published var filling:FillRequest?
+    /// The picture of the screen shows where its windows would go side by side.
+    @Published var spreadPreview = false
     @Published var ratio:Int?
     @Published var savingProfile = false
     @Published var launchProfile = false
@@ -137,7 +139,7 @@ final class DeckModel: ObservableObject {
     var requestID = 0
     private var feedbackID = 0
     private var pendingDelta = 0
-    private var frontPID: pid_t?
+    var frontPID: pid_t?
     var current: WindowItem? {
         rows.first { $0.id == selected } ?? launchers.first { $0.id == selected } ?? tabRows.first { $0.id == selected }
     }
@@ -319,7 +321,7 @@ final class DeckModel: ObservableObject {
         // A listener that was connected without full access may stay deaf, so connect all of them again.
         if changed { reconnect() }
     }
-    func show(quick delta: Int = 0, preview: Bool = false) {
+    func show(quick delta: Int = 0, preview: Bool = false, sameApp: Bool = false) {
         requestID += 1
         scanningBackground = false
         hold = false
@@ -336,6 +338,7 @@ final class DeckModel: ObservableObject {
         selected = nil
         loading = false
         filling = nil
+        spreadPreview = false
         ratio = nil
         if demo != preview {
             if preview { sessionUndo = undoStack; undoStack = []; savedSession = session }
@@ -380,7 +383,7 @@ final class DeckModel: ObservableObject {
             }
             if delta != 0 {
                 loading = rows.isEmpty
-                beginSwitch(delta,origin:frontWindow)
+                beginSwitch(delta,origin:frontWindow,sameApp:sameApp)
             } else { selected = filtered.first?.id }
             // A quick release can use the warm list. Avoid queueing a full AX scan in front of it.
             if hold && !rows.isEmpty {
@@ -547,8 +550,19 @@ final class DeckModel: ObservableObject {
     }
     func transfer() {
         guard let s = targetDisplay, let row = subject, row.launch == nil else { return }
-        let rect = row.bounds.isEmpty ? s.defaultRect : s.transfer(row.bounds, from: row.screen(screens))
-        run([Placement(window: row, target: rect)])
+        let move = carried(row,to:s)
+        run([Placement(window: row, target: move.frame)],tile:move.tile)
+    }
+    /// Where a window goes on another display. One that fills a tile, such as a left half, fills the same tile
+    /// there. Any other keeps its size and its place relative to the screen.
+    func carried(_ row: WindowItem, to target: Display) -> (frame:CGRect,tile:Tile?) {
+        guard !row.bounds.isEmpty else { return (target.defaultRect,nil) }
+        let source = row.screen(screens)
+        if let source, source.id != target.id,
+           let tile = placement(row)?.tile ?? Tile.match(row.bounds,in:source.work,gap:gap), tile != .center {
+            return (tile.frame(in:target.work,current:row.bounds,gap:gap),tile)
+        }
+        return (target.transfer(row.bounds,from:source),nil)
     }
     func arrange(_ t: Tile) {
         guard !multiple, let row = subject, let screen = targetDisplay else { return }
@@ -577,7 +591,8 @@ final class DeckModel: ObservableObject {
         run(actions, reverting: true)
     }
     func run(_ actions: [Placement], focusOnly: Bool = false, reverting: Bool = false, exchange: Bool = false,
-             automatic: [Display]? = nil, suggestion:FillRequest? = nil, partner:WindowItem? = nil, tile:Tile? = nil) {
+             automatic: [Display]? = nil, suggestion:FillRequest? = nil, partner:WindowItem? = nil, tile:Tile? = nil,
+             still: Bool = false, lead: UUID? = nil) {
         guard !busy, !actions.isEmpty else { return }
         // Only this run shows the tab. Undoing it later must not switch tabs again.
         let tab = actions.lazy.compactMap(\.window.tab).first
@@ -622,7 +637,8 @@ final class DeckModel: ObservableObject {
         if automatic == nil { close() }
         let displaySnapshot = automatic ?? screens
         worker.async { [weak self] in
-            let result = WindowBridge.perform(actions, focusOnly: focusOnly, screens: displaySnapshot, exchange:exchange, quiet:automatic != nil, tab:tab?.node)
+            let result = WindowBridge.perform(actions, focusOnly: focusOnly, screens: displaySnapshot, exchange:exchange,
+                                              quiet:automatic != nil, tab:tab?.node, still:still, lead:lead)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.busy = false
@@ -780,6 +796,8 @@ extension DeckModel {
             applySet(item,windows:windows)
             return
         case .gather: gather(windows); return
+        // In the list the screen is the one its picture shows, which may have been chosen there.
+        case .spread: spread(focused,windows:windows,on:demo || panelVisible() ? targetDisplay : nil); return
         case .concentrate:
             toggleFocus((demo || panelVisible()) && !marked.isEmpty ? group : [focused].compactMap { $0 },windows:windows)
             return
@@ -815,7 +833,7 @@ extension DeckModel {
             run([Placement(window:row,target:target,basis:from)])
         case .tile(let tile):
             let (next,target) = repeated(tile,row,on:display)
-            placeSingle(Placement(window:row,target:target),tile:next,on:display)
+            placeSingle(Placement(window:row,target:target,centered:tile == .center),tile:next,on:display)
         case .here:
             guard let pointer else { commandNotice("포인터가 있는 화면을 찾을 수 없습니다"); return }
             run([Placement(window:row,target:Tile.center.frame(in:pointer.work,current:bounds))])
@@ -824,8 +842,8 @@ extension DeckModel {
                 commandNotice("연결된 다른 모니터 없음"); return
             }
             let offset = command == .nextDisplay ? 1 : screens.count - 1
-            let target = screens[(index + offset) % screens.count]
-            run([Placement(window:row,target:target.transfer(bounds,from:source))])
+            let move = carried(row,to:screens[(index + offset) % screens.count])
+            run([Placement(window:row,target:move.frame)],tile:move.tile)
         case .previousWindow,.swap,.pair,.stack:
             guard let previous else { commandNotice("이전 창 없음"); return }
             if command == .previousWindow {

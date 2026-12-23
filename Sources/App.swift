@@ -589,21 +589,22 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if panel.isVisible { model.cancel() } else { show() }
             return
         }
-        let delta = id == 2 ? 1 : -1
+        // 2 and 3 walk through every window, 5 and 6 through those of the app in front.
+        let delta = id == 2 || id == 5 ? 1 : -1, sameApp = id >= 5
         if panel.isVisible && model.page == .deck {
-            model.cycleKey(delta)
+            model.cycleKey(delta,sameApp:sameApp)
             if model.hold && timer?.isValid != true { watchSwitchRelease() }
         } else if !model.busy {
-            show(delta:delta)
+            show(delta:delta,sameApp:sameApp)
         }
     }
-    func show(delta: Int = 0, preview: Bool = false) {
+    func show(delta: Int = 0, preview: Bool = false, sameApp: Bool = false) {
         shortcutGuide.cancel()
         guard !model.busy else { toast("창 배치가 끝나면 다시 열어 주세요"); return }
         pendingScan?.cancel()
         model.setPermission(WindowBridge.permitted)
         if model.access { waitingForPermission = false }
-        model.show(quick:delta,preview:preview)
+        model.show(quick:delta,preview:preview,sameApp:sameApp)
         panel.fit(model)
         panel.makeKeyAndOrderFront(nil)
         panel.focusSearch()
@@ -669,9 +670,16 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let hud = Self.toastPanel(text)
         hud.appearance = model.options.theme.appearance
         if let s = Display.mouseScreen()?.visibleFrame { hud.setFrameOrigin(NSPoint(x:s.midX-hud.frame.width/2,y:s.maxY-100)) }
+        // A message that eases in and out is noticed without startling.
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        hud.alphaValue = still ? 1 : 0
         hud.orderFrontRegardless()
+        if !still { NSAnimationContext.runAnimationGroup { $0.duration = 0.14; hud.animator().alphaValue = 1 } }
         lastToast = hud
-        DispatchQueue.main.asyncAfter(deadline:.now()+seconds) { hud.orderOut(nil) }
+        DispatchQueue.main.asyncAfter(deadline:.now()+seconds) {
+            guard !still, hud.isVisible else { hud.orderOut(nil); return }
+            NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; hud.animator().alphaValue = 0 }) { hud.orderOut(nil) }
+        }
     }
     func applicationWillTerminate(_ notification: Notification) {
         shortcutGuide.stop()

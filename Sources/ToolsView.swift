@@ -11,6 +11,7 @@ struct PanelMenu:View {
                     model.executeDirect(.concentrate)
                 }.keyboardShortcut("f")
             }
+            Button("이 화면의 창 나란히 정리") { model.executeDirect(.spread) }.keyboardShortcut("t")
             Button("모든 창을 이 화면으로") { model.executeDirect(.gather) }
             Button("Mission Control",action:model.openMissionControl)
             Divider()
@@ -20,7 +21,7 @@ struct PanelMenu:View {
             Button("새로고침") { model.refresh() }.disabled(model.demo).keyboardShortcut("r")
             Divider()
             Button("설정…",action:model.openSettings).keyboardShortcut(",")
-            Button("사용법") { model.hold = false; model.page = .guide }
+            Button("사용법") { model.hold = false; model.page = .guide }.keyboardShortcut("/")
             Button("업데이트 확인…",action:model.checkUpdates)
             Button("DachsDeck에 관하여") { model.cancel(); AboutPanel.show() }
             Divider()

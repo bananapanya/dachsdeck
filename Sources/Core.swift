@@ -130,6 +130,33 @@ enum Tile: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+extension Tile {
+    /// The tile a frame fills on its screen. `center` names a place rather than a size, so it never matches.
+    static func match(_ rect: CGRect, in area: CGRect, gap: CGFloat = 0) -> Tile? {
+        allCases.first { tile in
+            guard tile != .center else { return false }
+            let f = tile.frame(in:area,current:rect,gap:gap)
+            return abs(f.minX-rect.minX) < 3 && abs(f.minY-rect.minY) < 3 && abs(f.width-rect.width) < 3 && abs(f.height-rect.height) < 3
+        }
+    }
+    /// Shares a screen among windows, as fractions of it. Columns come first on a wide screen and rows on a tall
+    /// one. The first windows get the columns with fewer of them, so the window in front is among the largest.
+    static func spread(_ count: Int, portrait: Bool = false) -> [CGRect] {
+        guard count > 0 else { return [] }
+        let lines = Int(Double(count).squareRoot().rounded(.up)), least = count / lines, more = count % lines
+        var result = [CGRect]()
+        for line in 0..<lines {
+            let cells = least + (line >= lines - more ? 1 : 0)
+            for cell in 0..<cells {
+                let along = CGRect(x:CGFloat(line)/CGFloat(lines),y:CGFloat(cell)/CGFloat(cells),
+                                   width:1/CGFloat(lines),height:1/CGFloat(cells))
+                result.append(portrait ? CGRect(x:along.minY,y:along.minX,width:along.height,height:along.width) : along)
+            }
+        }
+        return result
+    }
+}
+
 enum GroupLayout: String, CaseIterable, Identifiable, Codable {
     case pair = "좌우", split = "상하", wide = "2 대 1", narrow = "1 대 2", focus = "큰 창 + 2", columns = "세로 3등분", grid = "4분할"
     var id: String { rawValue }
@@ -204,6 +231,38 @@ enum Search {
             total += best
         }
         return total
+    }
+
+    /// The parts of a text that the search words name, as character offsets, for showing why a row was found.
+    /// A word that only matched by its keys on the other keyboard layout, or by scattered letters, marks nothing.
+    static func marks(_ query: String, in text: String) -> [Range<Int>] {
+        let terms = query.split(whereSeparator: { $0.isWhitespace }).map { Array(normalize(String($0))) }.filter { !$0.isEmpty }
+        guard !terms.isEmpty else { return [] }
+        // Each letter that counts in a search, with its place in the text. Spaces do not count, as in `normalize`.
+        var letters = [Character](), places = [Int]()
+        for (offset,c) in text.enumerated() where !c.isWhitespace {
+            for n in String(c).precomposedStringWithCanonicalMapping.lowercased() { letters.append(n); places.append(offset) }
+        }
+        let initials = Array(chosung(String(letters)))
+        func find(_ term: [Character], _ source: [Character]) -> Range<Int>? {
+            guard term.count <= source.count else { return nil }
+            for start in 0...(source.count - term.count) where Array(source[start..<start+term.count]) == term {
+                return places[start]..<places[start+term.count-1]+1
+            }
+            return nil
+        }
+        var found = [Range<Int>]()
+        for term in terms {
+            if let range = find(term,letters) ?? (initials.count == letters.count ? find(term,initials) : nil) { found.append(range) }
+        }
+        // Words may name overlapping parts. Join them so that every letter is marked once.
+        var joined = [Range<Int>]()
+        for range in found.sorted(by:{ $0.lowerBound < $1.lowerBound }) {
+            if let last = joined.last, range.lowerBound <= last.upperBound {
+                joined[joined.count-1] = last.lowerBound..<max(last.upperBound,range.upperBound)
+            } else { joined.append(range) }
+        }
+        return joined
     }
 }
 

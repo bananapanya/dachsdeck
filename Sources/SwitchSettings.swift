@@ -19,8 +19,14 @@ struct SwitchSettings:View {
                     }
                 }.pickerStyle(.segmented).labelsHidden().frame(width:344)
                 Spacer()
-                Text(model.inputs.cycle == .command ? "⌘Tab으로 개별 창 전환" : "⌘Tab은 macOS 앱 전환")
-                    .foregroundStyle(Color.muted).font(.system(size:12))
+                if let key = model.inputs.cycle.appKey {
+                    Toggle("\(key) (Tab 위의 키)로 같은 앱의 창만 전환",isOn:Binding(get:{ model.options.appCycle },set:{ model.configure(\.appCycle,$0) }))
+                        .toggleStyle(.switch).controlSize(.small)
+                        .help("전환하는 중에는 꺼 두어도 ` 키로 같은 앱의 창만 볼 수 있습니다. 켜면 어디서나 이 키로 전환을 시작합니다. 한글 입력 중 ⌥ `로 백틱을 입력한다면 꺼 두세요.")
+                } else {
+                    Text(model.inputs.cycle == .command ? "⌘Tab으로 개별 창 전환 · 같은 앱의 창은 macOS의 ⌘ `" : "⌘Tab은 macOS 앱 전환")
+                        .foregroundStyle(Color.muted).font(.system(size:12))
+                }
             }.frame(height:50)
             HStack(spacing:10) {
                 ForEach(SwitchStyle.allCases,id:\.self) { look in

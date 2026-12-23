@@ -30,8 +30,8 @@ struct WindowLine: View {
             HStack(spacing: 10) {
                 ItemIcon(row: row,size: 30)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(model.name(row)).font(.system(size:13.5)).foregroundStyle(tint).lineLimit(1).truncationMode(.middle)
-                    Text(detail).font(.system(size:11.5)).foregroundStyle(quiet).lineLimit(1)
+                    found(model.name(row),size:13.5).font(.system(size:13.5)).foregroundStyle(tint).lineLimit(1).truncationMode(.middle)
+                    found(detail,size:11.5).font(.system(size:11.5)).foregroundStyle(quiet).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if !model.hold && model.excludedFromSwitch(row) {
@@ -47,8 +47,8 @@ struct WindowLine: View {
                         .help("앱 \(number)번")
                 }
             }
-                // Rows without the button keep its space, still as part of the row.
-                .padding(.trailing,markable ? 0 : 30).frame(maxHeight:.infinity).contentShape(Rectangle())
+                // Rows without the buttons keep their space, still as part of the row.
+                .padding(.trailing,markable ? 0 : 56).frame(maxHeight:.infinity).contentShape(Rectangle())
                 .onTapGesture {
                     model.clicked = row.id
                     if !model.marked.isEmpty || NSEvent.modifierFlags.contains(.command) { model.mark(row) }
@@ -59,6 +59,14 @@ struct WindowLine: View {
                 .simultaneousGesture(TapGesture(count:2).onEnded { open() })
                 .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction { open() }
             if markable {
+                // Only under the pointer, so a row is never closed by a click meant to choose it.
+                Button { model.dismiss([row]) } label: {
+                    Image(systemName:"xmark").font(.system(size:10.5,weight:.semibold))
+                        .foregroundStyle(selected ? Color.white.opacity(0.9) : Color.muted)
+                        .frame(width:20,height:30).contentShape(Rectangle())
+                }.buttonStyle(.plain).focusable(false)
+                    .opacity(hovered && !model.hold ? 1 : 0).allowsHitTesting(hovered && !model.hold)
+                    .help("창 닫기  ⌘⇧W").accessibilityLabel("창 닫기")
                 Button { model.mark(row) } label: {
                     Group {
                         if let index = markedIndex { Image(systemName:"\(index+1).circle.fill") }
@@ -79,6 +87,18 @@ struct WindowLine: View {
         .contextMenu { if row.launch != nil { appMenu } else if row.tab != nil { tabMenu } else { windowMenu } }
     }
     private func open() { model.clearGroup(); model.choose(row); model.activate() }
+    /// The letters that the search words named stand out, so it shows why a row is listed.
+    private func found(_ text: String, size: CGFloat) -> Text {
+        let ranges = model.hold || model.query.isEmpty ? [] : Search.marks(model.query,in:text)
+        var styled = AttributedString(text)
+        guard !ranges.isEmpty, styled.characters.count == text.count else { return Text(text) }
+        for range in ranges {
+            let low = styled.index(styled.startIndex,offsetByCharacters:range.lowerBound)
+            let high = styled.index(styled.startIndex,offsetByCharacters:range.upperBound)
+            styled[low..<high].font = .system(size:size,weight:.bold)
+        }
+        return Text(styled)
+    }
 
     @ViewBuilder private var slotMenu: some View {
         Menu("앱 번호 지정") {
@@ -204,6 +224,8 @@ struct WindowList: View {
     }
     private var empty: some View {
         VStack(spacing:10) {
+            Image(systemName:model.loading || model.tabsLoading ? "hourglass" : model.query.isEmpty ? "macwindow" : "magnifyingglass")
+                .font(.system(size:24,weight:.light)).foregroundStyle(Color.faint).accessibilityHidden(true)
             Text(model.loading ? "창을 읽는 중" : model.tabsLoading && (model.scope == .all || model.scope == .tabs) ? "탭을 읽는 중"
                  : model.scope == .tabs ? (model.query.isEmpty ? "열린 브라우저 탭이 없습니다" : "일치하는 탭 없음")
                  : model.scope == .recovery && model.query.isEmpty ? "숨거나 최소화된 창이 없습니다" : "일치하는 \(model.searchName) 없음")
@@ -266,6 +288,7 @@ struct LayoutPanel: View {
     @ObservedObject var model: DeckModel
     @LocalState private var hover: Tile?
     @LocalState private var region: CGRect?
+    private var spreading: Bool { model.spreadPreview }
     private var canDraw: Bool {
         !model.hold && !model.multiple && model.filling == nil && model.current != nil && model.current?.launch == nil
     }
@@ -286,7 +309,10 @@ struct LayoutPanel: View {
             }.font(.system(size:12)).frame(height:36)
             Group {
                 if model.quick?.swapping == true && model.switchMoves.count == 2 { SwapPreview(model:model) }
-                else { DesktopPreview(model:model,hover:model.hold ? nil : hover,region:region,draw:canDraw ? draw : nil) }
+                else {
+                    DesktopPreview(model:model,hover:model.hold ? nil : hover,region:region,draw:canDraw ? draw : nil,
+                                   plan:spreading && !model.multiple ? model.listSpread : nil)
+                }
             }.frame(maxWidth:.infinity).frame(height:172)
             if let quick = model.quick { SwitchHints(model:model,state:quick) }
             else if let fill = model.filling {
@@ -306,19 +332,32 @@ struct LayoutPanel: View {
             let work = model.targetDisplay?.work.size ?? .zero
             return "\(Int(region.width*work.width)) × \(Int(region.height*work.height))"
         }
+        if spreading {
+            let key = model.commands.enabled && !model.withheld(.spread) ? model.commands.keys[.spread]?.label : nil
+            return "이 화면의 창을 나란히" + (key.map { "   어디서나 " + $0 } ?? "")
+        }
         guard let hover else { return "위 화면을 드래그해 원하는 크기로 배치" }
         let key = model.commands.enabled && !model.withheld(.tile(hover)) ? model.commands.keys[.tile(hover)]?.label : nil
         return hover.rawValue + (key.map { "   " + $0 } ?? "")
     }
     private var single: some View {
         VStack(alignment:.leading,spacing:6) {
-            Text(caption).font(.system(size:12)).foregroundStyle(hover == nil && region == nil ? Color.muted : Color.primary)
+            Text(caption).font(.system(size:12)).foregroundStyle(hover == nil && region == nil && !spreading ? Color.muted : Color.primary)
                 .lineLimit(1).frame(height:18)
             tiles([.left,.right,.top,.bottom])
             tiles([.topLeft,.topRight,.bottomLeft,.bottomRight])
             tiles([.one,.two,.three,.fill])
             tiles([.wide,.wideRight,.center])
-        }.onDisappear { hover = nil; region = nil }
+            // Every window of the screen at once. The picture above shows where each would go.
+            PadButton("이 화면의 창 나란히 정리",solid:true,action:{ model.executeDirect(.spread) }) {
+                HStack(spacing:7) {
+                    Image(systemName:"rectangle.split.2x2").font(.system(size:12.5))
+                    Text("이 화면의 창 나란히 정리").font(.system(size:12))
+                    Spacer(minLength:4)
+                    Text("⌘T").font(.system(size:11.5)).foregroundStyle(Color.faint)
+                }.padding(.horizontal,10).frame(height:30)
+            }.onHover { model.spreadPreview = $0 }.disabled(model.listSpread == nil).padding(.top,4)
+        }.onDisappear { hover = nil; region = nil; model.spreadPreview = false }
     }
     private func tiles(_ list:[Tile]) -> some View {
         HStack(spacing:6) {
@@ -408,14 +447,20 @@ struct DeckView: View {
     }
     @ViewBuilder private var status: some View {
         if !model.message.isEmpty { Text(model.message).foregroundStyle(Color.primary) }
-        else if model.hold { Text("⇥ 다음 창    ⇧⇥ 이전 창    Space 검색    esc 취소") }
+        else if model.hold { hints([("⇥","다음 창"),("⇧⇥","이전 창"),("Space","검색"),("esc","취소")]) }
+        else if model.filling != nil { hints([("↩","옆에 배치"),("esc","건너뛰기")]) }
         else if model.marked.count == 1 { Text("함께 배치할 창을 하나 더 고르세요") }
         else if let notice = model.reach.notice, !model.demo { Button(notice,action:model.request).buttonStyle(.plain) }
         else if let rival = model.rival, !model.demo, !model.keysShared {
             Button("\(rival) 실행 중 · 배치 단축키는 \(rival)에 맡겨 둠") { model.selectSettings(.input(.shortcuts)) }.buttonStyle(.plain)
-        } else if model.current?.tab != nil { Text("↩ 탭으로 전환    ⌘←→ 전환하고 좌우 배치") }
-        else if model.multiple { Text("↩ 함께 배치    ⌘⇧W 선택한 창 닫기") }
-        else { Text(model.current?.launch != nil ? "↩ 열기    ⌘←→ 열고 좌우 배치" : "⇧↩ 여러 창 선택    ⌘←→ 좌우 배치    ⌘⇧W 닫기") }
+        } else if model.current?.tab != nil { hints([("↩","탭으로 전환"),("⌘←→","전환하고 좌우 배치")]) }
+        else if model.multiple { hints([("↩","함께 배치"),("⌘⇧W","선택한 창 닫기")]) }
+        else if model.current?.launch != nil { hints([("↩","열기"),("⌘←→","열고 좌우 배치")]) }
+        else { hints([("⇧↩","여러 창 선택"),("⌘←→","좌우 배치"),("⌘T","나란히 정리"),("⌘⇧W","닫기"),("⌘/","사용법")]) }
+    }
+    /// Keys stand out from what they do, so the line can be scanned for one.
+    private func hints(_ items: [(String,String)]) -> some View {
+        HStack(spacing:14) { ForEach(items,id:\.0) { KeyHint(key:$0.0,name:$0.1).fixedSize() } }
     }
     private var footer: some View {
         HStack(spacing: 14) {

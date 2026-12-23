@@ -28,7 +28,7 @@ final class Hotkeys {
     }
     func receive(_ id:Int, down:Bool) {
         guard custom[id] != nil, let key = registered[id] else {
-            if down && (1...4).contains(id) { callback(id) }
+            if down && (1...6).contains(id) { callback(id) }
             return
         }
         if down {
@@ -58,6 +58,13 @@ final class Hotkeys {
         if access && prefs.cycle != .off && prefs.cycle != .command {
             register(2,prefs.cycle.rawValue,kVK_Tab,prefs.cycle.flags)
             register(3,"⇧" + prefs.cycle.rawValue,kVK_Tab,prefs.cycle.flags | shiftKey)
+            // A key someone gave to a command of their own stays with that command.
+            let taken: Set<KeyChord> = prefs.map.enabled ? Set(prefs.map.keys.values) : []
+            if prefs.appCycle, let name = prefs.cycle.appKey {
+                for (id,flags) in [(5,prefs.cycle.flags),(6,prefs.cycle.flags | shiftKey)] where !taken.contains(KeyChord(kVK_ANSI_Grave,flags)) {
+                    register(id,(id == 6 ? "⇧" : "") + name,kVK_ANSI_Grave,flags)
+                }
+            }
         }
         if access && prefs.rescue { register(4,"⌃⌥R",kVK_ANSI_R,controlKey | optionKey) }
         let map = prefs.map
@@ -128,10 +135,16 @@ extension DeckModel {
             let directions:[Int:Compass] = [kVK_LeftArrow:.left,kVK_RightArrow:.right,kVK_UpArrow:.up,kVK_DownArrow:.down]
             if let direction = directions[k] { executeDirect(.neighbor(direction)); return true }
         }
-        if k == kVK_Tab {
+        if k == kVK_Tab || k == kVK_ANSI_Grave {
             let delta = shift ? -1 : 1
             let matches = prefs.cycle != .off && prefs.cycle != .command && modifiers.contains(.control) == (prefs.cycle == .extra)
-            if modifiers.contains(.option) && !cmd && (demo || matches) { cycleKey(delta) }
+            let switching = modifiers.contains(.option) && !cmd && (demo || matches)
+            if k == kVK_ANSI_Grave {
+                // During a switch it narrows that switch to one app, whatever the switch key is. Starting one is
+                // a choice in the settings, and without that or the switch keys this is a letter for the search field.
+                guard hold || (switching && (demo ? options.appCycle : prefs.appCycle)) else { return false }
+                cycleKey(delta,sameApp:true)
+            } else if switching { cycleKey(delta) }
             else { step(delta) }
             return true
         }
@@ -150,6 +163,8 @@ extension DeckModel {
             case kVK_ANSI_X where shift: swapGroup()
             case kVK_ANSI_Z: undo()
             case kVK_ANSI_F: executeDirect(.concentrate)
+            case kVK_ANSI_T: executeDirect(.spread)
+            case kVK_ANSI_Slash: page = .guide
             case kVK_ANSI_E: executeDirect(.zoom)
             case kVK_ANSI_I: if let row = current { inspect(row) }
             case kVK_ANSI_Y: page = .timeline

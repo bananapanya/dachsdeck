@@ -136,7 +136,7 @@ enum InputChecks {
         m.undoInputChange()
         check(m.commands.keys[.swap] == chord && m.commands.keys[.stack] == nil,"undo shortcut transfer")
         m.recording = .swap
-        m.record(KeyChord(kVK_ANSI_T))
+        m.record(KeyChord(kVK_ANSI_Y))
         m.restoreKey(.swap)
         check(m.commands.keys[.swap] == chord,"restore a single key")
         check(m.bindingMatches("ctrl + alt + x",title:"맞바꾸기",key:chord.label),"find hotkey by text")

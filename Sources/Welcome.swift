@@ -116,6 +116,11 @@ private struct Guide: View {
     private func key(_ command: DeckCommand) -> String {
         model.commands.enabled ? model.commands.keys[command]?.label ?? "미지정" : "꺼짐"
     }
+    /// Two keys in one line. Both off or both without a key say so once.
+    private func pair(_ first: DeckCommand, _ second: DeckCommand) -> String {
+        let a = key(first), b = key(second)
+        return a == b ? a : a + " " + b
+    }
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:8) {
@@ -127,18 +132,20 @@ private struct Guide: View {
             HStack(alignment:.top,spacing:34) {
                 column("어디서나",[
                     (model.searchName + " 찾기",model.prefs.searchHint),("최근 창으로 전환",model.switchCycle.rawValue),
-                    ("왼쪽 절반",key(.tile(.left))),("오른쪽 절반",key(.tile(.right))),("한 번 더 누르면","⅔, ⅓"),
-                    ("화면 채우기, 되돌리기",key(.tile(.fill))),("가운데",key(.tile(.center))),
-                    ("키우기, 줄이기",model.commands.enabled ? [DeckCommand.grow,.shrink].map { model.commands.keys[$0]?.label ?? "미지정" }.joined(separator:" ") : "꺼짐"),
+                    ("왼쪽, 오른쪽 절반",pair(.tile(.left),.tile(.right))),("한 번 더 누르면","⅔, ⅓"),
+                    ("화면 채우기, 되돌리기",key(.tile(.fill))),("가운데, 한 번 더 누르면 크게",key(.tile(.center))),
+                    ("화면의 창 나란히 정리",key(.spread)),
+                    ("키우기, 줄이기",pair(.grow,.shrink)),
                     ("다음 모니터",key(.nextDisplay)),("배치 취소",key(.undo)),
                     ("번호 지정한 앱",model.commands.enabled ? "⌃⌥1–9" : "꺼짐"),("창 옮기기",model.options.grab ? "⌃⌥ 드래그" : "꺼짐"),
                     ("창 크기 조절",model.options.grab ? "⌃⌥ 우클릭 드래그" : "꺼짐")])
                 column("창 목록",[
                     ("전환 또는 앱 열기","↩"),("좌우 배치","⌘← ⌘→"),("채우기, 가운데","⌘↑ ⌘↓"),("이 화면으로 가져오기","⌘↩"),
                     ("다음 모니터","⌘M"),("여러 창 선택","⇧↩"),("배치 저장, 열기","⌘S ⌘B"),("되돌리기, 기록","⌘Z ⌘Y"),
-                    ("전체, 숨은 창, 같은 앱, 탭","⌘0–3"),("창 닫고 계속 정리","⌘⇧W"),("별명과 크기","⌘I"),("닫기","esc")])
+                    ("전체, 숨은 창, 같은 앱, 탭","⌘0–3"),("창 닫고 계속 정리","⌘⇧W"),("이 화면의 창 나란히 정리","⌘T"),
+                    ("별명과 크기","⌘I"),("닫기","esc")])
                 column("\(model.switchCycle.rawValue) 누르는 동안",[
-                    ("선택한 창 배치","방향키"),("시작 창과 나란히","⇧ 방향키"),("시작 창과 맞바꾸기","X"),("다음 모니터","M"),
+                    ("같은 앱의 창만 보기","`"),("선택한 창 배치","방향키"),("시작 창과 나란히","⇧ 방향키"),("시작 창과 맞바꾸기","X"),("다음 모니터","M"),
                     ("이 창만 남기기","I"),("최소화, 숨기기, 닫기","N H W"),("앱 종료","Q"),("표시 범위","F"),("앱별로 묶기","G"),
                     ("보기 방식","V"),("검색으로 이동","Space"),("취소","esc")])
             }.padding(.top,20)

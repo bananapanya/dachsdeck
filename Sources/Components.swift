@@ -139,11 +139,14 @@ struct DesktopPreview: View {
     var region: CGRect? = nil
     /// Reports the drawn area as a fraction of the screen. The flag is true when the drag ends.
     var draw: ((CGRect,Bool) -> Void)? = nil
+    /// Shows these moves instead of what the selection would do.
+    var plan: [Placement]? = nil
     static let columns = 6, rows = 4
     @LocalState private var pointing = false
 
     private func target(_ row: WindowItem, _ screen: Display) -> CGRect {
         let now = row.bounds.isEmpty ? screen.defaultRect : row.bounds
+        if let plan { return plan.first { $0.window.id == row.id }?.target ?? now }
         if let region { return Tile.frame(region,in:screen.work,gap:model.gap) }
         if let move = model.switchMoves.first(where: { $0.window.id == row.id }) { return move.target }
         if let fill = model.filling {
@@ -174,7 +177,7 @@ struct DesktopPreview: View {
             ZStack(alignment: .topLeading) {
                 Color.primary.opacity(0.07)
                 if let screen = model.targetDisplay {
-                    let subjects = model.subjects
+                    let subjects = plan?.map(\.window) ?? model.subjects
                     ForEach(others(screen,Set(subjects.map(\.id)))) { row in
                         let r = project(row.bounds,screen,geo.size)
                         RoundedRectangle(cornerRadius:3).fill(Color.paper)
