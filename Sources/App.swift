@@ -570,7 +570,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             model.record(key)
             return
         }
-        if model.busy { toast("창 배치가 끝나면 다시 열어 주세요"); return }
+        if model.busy { toast("창 배치가 끝나면 다시 여세요"); return }
         if let key = keys.registered[id], model.hold, key.modifiers & cmdKey == 0,
            model.switchKey(key.code,shift:key.modifiers & shiftKey != 0,repeated:false) { return }
         if let key = keys.registered[id], var command = keys.custom[id] {
@@ -600,7 +600,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func show(delta: Int = 0, preview: Bool = false, sameApp: Bool = false) {
         shortcutGuide.cancel()
-        guard !model.busy else { toast("창 배치가 끝나면 다시 열어 주세요"); return }
+        guard !model.busy else { toast("창 배치가 끝나면 다시 여세요"); return }
         pendingScan?.cancel()
         model.setPermission(WindowBridge.permitted)
         if model.access { waitingForPermission = false }

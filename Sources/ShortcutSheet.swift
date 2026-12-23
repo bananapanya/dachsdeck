@@ -173,7 +173,7 @@ struct ShortcutSheet: View {
                 }
                 Color.line.frame(height:1)
                 HStack(spacing:7) {
-                    Label("클릭하여 실행",systemImage:"cursorarrow.click")
+                    Label("클릭해 실행",systemImage:"cursorarrow.click")
                     if geo.size.width > 760 {
                         if search.mode == .recording { Text("·  시스템 예약 키는 검색창에 직접 입력하세요") }
                         else if search.active { Text("·  ‘복사’ 또는 ‘cmd+c’처럼 입력하세요") }

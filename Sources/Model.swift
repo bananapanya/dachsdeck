@@ -456,7 +456,7 @@ final class DeckModel: ObservableObject {
             // Never redirect a pending layout to another window if the highlighted one vanished.
             if hold && selected != nil {
                 hold = false
-                feedback("선택한 창이 닫혀 전환이 취소되었습니다")
+                feedback("선택한 창이 닫혀 전환을 취소했습니다")
             }
             selected = filtered.first?.id
         }

@@ -203,7 +203,7 @@ extension DeckModel {
         guard let item = chosenSet else { return }
         if item.frames != nil { applySet(item,windows:rows); return }
         let resolved = item.resolve(rows).compactMap { $0 }
-        guard resolved.count == item.slots.count else { feedback("연결할 창을 골라 주세요"); return }
+        guard resolved.count == item.slots.count else { feedback("연결할 창을 고르세요"); return }
         guard !resolved.contains(where: { $0.full }) else { feedback("전체 화면을 먼저 종료하세요"); return }
         hold = false
         query = ""

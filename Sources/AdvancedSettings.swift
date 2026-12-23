@@ -60,7 +60,7 @@ extension DeckModel {
             var file = try SettingsFile.decode(handle.read(upToCount:1_048_577) ?? Data())
             let alert = NSAlert()
             alert.window.level = .popUpMenu
-            alert.messageText = "기존 설정과 저장한 배치를 교체하시겠습니까?"
+            alert.messageText = "기존 설정과 저장한 배치를 교체할까요?"
             alert.informativeText = "단축키, 스크롤, 앱별 규칙과 배치 \(file.sets.count)개를 가져옵니다. 작업 공간을 열 때 등록된 앱이 실행될 수 있습니다."
             alert.addButton(withTitle:"취소")
             alert.addButton(withTitle:"가져오기")

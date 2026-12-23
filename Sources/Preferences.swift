@@ -110,8 +110,8 @@ enum LoginState: Equatable {
         switch self {
         case .off: return "다음 로그인부터 직접 실행합니다."
         case .on: return "Mac에 로그인하면 메뉴 막대에서 실행됩니다."
-        case .approval: return "시스템 설정의 로그인 항목에서 허용해 주세요."
-        case .unavailable: return "응용 프로그램 폴더로 옮겨 다시 열어 주세요."
+        case .approval: return "시스템 설정의 로그인 항목에서 허용하세요."
+        case .unavailable: return "응용 프로그램 폴더로 옮겨 다시 여세요."
         }
     }
 }

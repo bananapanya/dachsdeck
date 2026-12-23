@@ -99,7 +99,7 @@ struct LibraryView: View {
                     else { Image(systemName:"macwindow.badge.plus").frame(width:32).foregroundStyle(Color.warm) }
                     VStack(alignment:.leading,spacing:3) {
                         Text(slot.app + (item.frames.map { "  →  " + $0[i].name } ?? "")).fontWeight(.semibold).lineLimit(1)
-                        Text(current.map { model.name($0) } ?? (candidates.isEmpty ? "앱에서 창을 연 뒤 새로고침하세요" : "연결할 창을 골라 주세요"))
+                        Text(current.map { model.name($0) } ?? (candidates.isEmpty ? "앱에서 창을 연 뒤 새로고침하세요" : "연결할 창을 고르세요"))
                             .lineLimit(1).truncationMode(.middle).font(.system(size:12)).foregroundStyle(current == nil ? Color.warm : Color.muted)
                     }
                     Spacer()
