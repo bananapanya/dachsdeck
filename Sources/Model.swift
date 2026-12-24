@@ -75,7 +75,10 @@ final class DeckModel: ObservableObject {
     var keyUntil = Date.distantPast
     /// The self-check replaces this: its own windows have to be closed on the main thread.
     var closeWindow: (WindowItem) -> Bool = { WindowBridge.requestClose($0) }
-    var catalog = [InstalledApp]()
+    var catalog = [InstalledApp]() {
+        didSet { catalogAliases = Dictionary(catalog.map { ($0.bundle,$0.aliases) },uniquingKeysWith:{ first,_ in first }) }
+    }
+    private(set) var catalogAliases = [String:[String]]()
     var catalogDate = Date.distantPast
     var catalogBusy = false
     init() {
@@ -141,7 +144,11 @@ final class DeckModel: ObservableObject {
     private var pendingDelta = 0
     var frontPID: pid_t?
     var current: WindowItem? {
-        rows.first { $0.id == selected } ?? launchers.first { $0.id == selected } ?? tabRows.first { $0.id == selected }
+        guard let selected else { return nil }
+        if let row = rows.first(where:{ $0.id == selected }) ?? launchers.first(where:{ $0.id == selected }) { return row }
+        // Views ask for this many times per redraw, so only the one tab becomes a row.
+        guard options.tabs, let tab = tabHits.first(where:{ $0.id == selected }) else { return nil }
+        return rows.first { $0.id == tab.window }.map(tab.row)
     }
     /// What an action applies to: the selected window, or the one that holds the selected tab.
     var subject: WindowItem? { current.map(holder) }

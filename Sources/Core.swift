@@ -202,28 +202,67 @@ enum Search {
         }.joined().lowercased()
     }
 
+    /// What a search compares of one text. The same titles are compared again with every letter typed,
+    /// so each form is worked out once and kept until the list closes.
+    private final class Forms {
+        let plain: String
+        private(set) lazy var initials = Search.chosung(plain)
+        private(set) lazy var keys = Search.keyboard(plain)
+        private(set) lazy var count = plain.count
+        private(set) lazy var ascii = plain.utf8.allSatisfy { $0 < 128 }
+        private(set) lazy var letters = plain.allSatisfy { $0.isASCII && $0.isLetter }
+        init(_ text: String) { plain = Search.normalize(text) }
+    }
+    private static let lock = NSLock()
+    private static var texts = [String:Forms]()
+    private static var queries = [String:[Forms]]()
+    private static func forms(_ text: String) -> Forms {
+        if let known = texts[text] { return known }
+        if texts.count >= 4096 { texts.removeAll(keepingCapacity:true) }
+        let made = Forms(text)
+        texts[text] = made
+        return made
+    }
+    private static func terms(_ query: String) -> [Forms] {
+        if let known = queries[query] { return known }
+        if queries.count >= 64 { queries.removeAll(keepingCapacity:true) }
+        let made = query.split(whereSeparator: { $0.isWhitespace }).map { Forms(String($0)) }
+        queries[query] = made
+        return made
+    }
+    /// Drops what `score` kept. Titles and what was typed are not held once the list is closed.
+    static func forget() {
+        lock.lock()
+        texts.removeAll()
+        queries.removeAll()
+        lock.unlock()
+    }
+
     // Each search term may match a different field. Preserve recency for equal scores.
     // `loose` also accepts scattered letters, as in "sf" for Safari.
     static func score(_ query: String, fields: [String], loose: Bool = true) -> Int? {
-        let terms = query.split(whereSeparator: { $0.isWhitespace }).map { normalize(String($0)) }
-        if terms.isEmpty { return 0 }
-        let keys = fields.map { normalize($0) }.filter { !$0.isEmpty }
+        lock.lock()
+        defer { lock.unlock() }
+        let words = terms(query)
+        if words.isEmpty { return 0 }
+        let keys = fields.map(forms).filter { !$0.plain.isEmpty }
         var total = 0
-        for term in terms {
-            let physical = keyboard(term)
+        for term in words {
+            let word = term.plain, physical = term.keys
             var best = 0
             for key in keys {
-                if key == term { best = max(best, 90) }
-                else if key.hasPrefix(term) { best = max(best, 75) }
-                else if key.contains(term) { best = max(best, 55) }
-                else if chosung(key).contains(term) { best = max(best, 45) }
-                else if physical.count >= 2 && (physical != term || !key.utf8.allSatisfy({ $0 < 128 })) && keyboard(key).contains(physical) {
+                let text = key.plain
+                if text == word { best = 90; break }
+                else if text.hasPrefix(word) { best = max(best, 75) }
+                else if text.contains(word) { best = max(best, 55) }
+                else if key.initials.contains(word) { best = max(best, 45) }
+                else if physical.count >= 2 && (physical != word || !key.ascii) && key.keys.contains(physical) {
                     best = max(best, 32)
                 }
                 // Almost any long title contains two given letters in order. Keep this for short names.
-                else if loose && key.count <= 24 && term.count > 1 && term.allSatisfy({ $0.isASCII && $0.isLetter }) {
-                    var rest = term[...]
-                    for c in key where rest.first == c { rest = rest.dropFirst() }
+                else if loose && key.count <= 24 && term.count > 1 && term.letters {
+                    var rest = word[...]
+                    for c in text where rest.first == c { rest = rest.dropFirst() }
                     if rest.isEmpty { best = max(best, 15) }
                 }
             }

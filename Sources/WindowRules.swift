@@ -99,9 +99,12 @@ struct WindowAutomation {
             away[id]?.deadline = present.contains(position.screen.key) ? now.addingTimeInterval(20) : nil
         }
     }
-    func needsScan(rules:WindowRules, now:Date = Date()) -> Bool {
-        !launches.isEmpty || away.values.contains { $0.deadline != nil }
-            || (rules.reconnect && now.timeIntervalSince(lastSample) >= 4)
+    /// `idle` is how long ago the Mac was last touched. Windows stay where they are while nobody moves them,
+    /// so the places taken after the last touch still hold and the apps are left to rest.
+    func needsScan(rules:WindowRules, now:Date = Date(), idle:TimeInterval = 0) -> Bool {
+        if !launches.isEmpty || away.values.contains(where:{ $0.deadline != nil }) { return true }
+        let age = now.timeIntervalSince(lastSample)
+        return rules.reconnect && age >= 4 && idle < age
     }
     private func parkedID(_ row:WindowItem) -> UUID? {
         if away[row.id] != nil { return row.id }

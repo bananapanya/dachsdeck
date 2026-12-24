@@ -8,8 +8,17 @@ struct InstalledApp {
     let bundle: String
     let url: URL
     var row: WindowItem {
-        WindowItem(id:id,pid:0,app:name,title:name,bounds:.zero,icon:NSWorkspace.shared.icon(forFile:url.path),
+        WindowItem(id:id,pid:0,app:name,title:name,bounds:.zero,icon:Self.icon(url.path),
                    ax:nil,bundleID:bundle,launch:url)
+    }
+    // The same few apps are found again with every letter typed. An app may have a new icon by the next scan.
+    private static let icons = NSCache<NSString,NSImage>()
+    static func forgetIcons() { icons.removeAllObjects() }
+    private static func icon(_ path: String) -> NSImage {
+        if let known = icons.object(forKey:path as NSString) { return known }
+        let image = NSWorkspace.shared.icon(forFile:path)
+        icons.setObject(image,forKey:path as NSString)
+        return image
     }
 }
 
@@ -57,6 +66,7 @@ extension DeckModel {
                 guard let self else { return }
                 self.catalogBusy = false
                 self.catalogDate = Date()
+                InstalledApp.forgetIcons()
                 self.catalog = apps
                 self.findLaunchers()
                 if self.selected == nil { self.selected = self.filtered.first?.id }
@@ -65,7 +75,7 @@ extension DeckModel {
     }
     func aliases(_ row: WindowItem) -> [String] {
         guard let bundle = row.bundleID else { return [] }
-        return catalog.first { $0.bundle == bundle }?.aliases ?? []
+        return catalogAliases[bundle] ?? []
     }
     /// Runs once per keystroke. Apps that already have a window are found through that window.
     func findLaunchers() {

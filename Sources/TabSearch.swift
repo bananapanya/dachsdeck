@@ -3,7 +3,9 @@ import AppKit
 extension DeckModel {
     /// Tabs that match the search, as rows. Their windows may have moved or closed since the tabs were read.
     var tabRows: [WindowItem] {
-        options.tabs ? tabHits.compactMap { tab in rows.first { $0.id == tab.window }.map(tab.row) } : []
+        guard options.tabs, !tabHits.isEmpty else { return [] }
+        let windows = Dictionary(rows.map { ($0.id,$0) },uniquingKeysWith:{ first,_ in first })
+        return tabHits.compactMap { tab in windows[tab.window].map(tab.row) }
     }
     /// A tab stands for its window in every action. The window then also knows which tab to show.
     func holder(_ row: WindowItem) -> WindowItem {
@@ -80,5 +82,6 @@ extension DeckModel {
         tabs = []
         tabHits = []
         tabScores = [:]
+        Search.forget()
     }
 }

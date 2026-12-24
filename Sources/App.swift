@@ -185,7 +185,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.model.prefs.scroll?.enabled == true || self.model.prefs.cycle == .command ||
                 self.model.prefs.guideEnabled { self.recheck() }
             if self.model.access && !self.panel.isVisible && !self.model.demo &&
-                self.model.automation.needsScan(rules:self.model.rules) {
+                self.model.automation.needsScan(rules:self.model.rules,idle:Self.idleTime()) {
                 if WindowBridge.permitted { self.model.refresh(background:true) }
                 else { self.model.setPermission(false) }
             }
@@ -199,6 +199,11 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             show()
         }
         db.set(true,forKey:"hasLaunched")
+    }
+    /// Seconds since the last key, click, scroll or pointer movement.
+    static func idleTime() -> TimeInterval {
+        guard let any = CGEventType(rawValue:~0) else { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState,eventType:any)
     }
     func connectHotkeys() {
         commandTab.allowed = { [weak self] in

@@ -87,6 +87,30 @@ extension DachsDeck {
         bottom.origin.y -= 60
         bottom.size.height += 60
         check(LinkedPair(vertical)?.adjusted(vertical[0].target,bottom)?.target.maxY == bottom.minY-8,"vertical linked split")
+        // Two linked windows are read only while a drag may be moving their border.
+        let resting = DeckModel(), border = LinkedResize()
+        var linking = DeckOptions(), held = false, reads = 0
+        linking.linked = true
+        resting.prefs.options = linking
+        resting.access = true
+        border.buttonDown = { held }
+        border.read = { reads += 1; return $0 }
+        border.start(resting)
+        resting.session.pair = LinkedPair(vertical)
+        RunLoop.main.run(until:Date()+0.15)
+        check(resting.session.pair != nil && !border.sampling && reads == 0,"linked windows are left alone until a press")
+        held = true
+        border.pressed(resting)
+        for _ in 0..<200 where reads < 5 { RunLoop.main.run(until:Date()+0.01) }
+        check(border.sampling && reads >= 5,"a held button keeps following the border")
+        held = false
+        for _ in 0..<200 where border.sampling { RunLoop.main.run(until:Date()+0.01) }
+        let after = reads
+        RunLoop.main.run(until:Date()+0.15)
+        check(!border.sampling && reads == after,"reading stops once the button is up and the windows rest")
+        border.pressed(resting)
+        resting.session.pair = nil
+        check(!border.sampling,"unlinking stops the reading at once")
         m.clearGroup()
         m.mark(m.rows[1])
         m.mark(m.rows[4])

@@ -110,6 +110,9 @@ extension DachsDeck {
         config.reconnect = true
         window.bounds = before[4]
         check(plan([window],screens,39).isEmpty,"disabling cancels both queued actions, even when re-enabled")
+        let later = now.addingTimeInterval(44)
+        check(!tracker.needsScan(rules:config,now:now.addingTimeInterval(41)) && tracker.needsScan(rules:config,now:later,idle:2) &&
+              !tracker.needsScan(rules:config,now:later,idle:30),"windows of an untouched Mac are not read again")
         let second = Display(id:44,name:b.name,frame:b.frame,work:b.work,hardwareKey:"second")
         let unplugged = Display(id:45,name:b.name,frame:b.frame,work:b.work,hardwareKey:"second")
         var chosen = rule
