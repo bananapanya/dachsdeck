@@ -48,9 +48,11 @@ grid.setFillColor(red: CGFloat(rgba[pixel])/255, green: CGFloat(rgba[pixel+1])/2
 grid.fill(body)
 grid.draw(art, in: body.insetBy(dx:-8,dy:-8))
 let master = grid.makeImage()!
+// Leave out 16 and 32 pixels. macOS 26 and later puts those on a gray plate, but scales a larger picture down without one.
 for points in [16,32,128,256,512] {
     for scale in [1,2] {
         let n = points*scale
+        guard n > 32 else { continue }
         let output = canvas(n,n)
         output.draw(master, in:CGRect(x:0,y:0,width:n,height:n))
         let suffix = scale == 1 ? "" : "@2x"
