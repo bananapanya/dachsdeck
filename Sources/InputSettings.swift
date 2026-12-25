@@ -2,10 +2,10 @@ import AppKit
 import Carbon.HIToolbox
 
 enum InputTab: String, CaseIterable {
-    case shortcuts = "단축키", gestures = "제스처", scroll = "스크롤", mac = "Mac 단축키"
+    case shortcuts = "단축키", gestures = "제스처", scroll = "스크롤", remap = "키 바꾸기", mac = "Mac 단축키"
 }
 enum InputReset: String {
-    case tab = "이 탭 기본값 복원", all = "입력 설정 전체 복원", system = "단축키·제스처·스크롤 모두 끄기"
+    case tab = "이 탭 기본값 복원", all = "입력 설정 전체 복원", system = "단축키·제스처·스크롤·키 바꾸기 모두 끄기"
 }
 
 extension InputSettings {
@@ -18,6 +18,7 @@ extension InputSettings {
         shortcutGuide = c.optional(.shortcutGuide)
         commands = c.value(.commands,or:commands)
         scroll = c.value(.scroll,or:scroll)
+        remap = c.value(.remap,or:remap)
         commands.adoptPlacementKeys(basicKeys)
     }
 }
@@ -33,6 +34,7 @@ struct InputSettings: Equatable, Codable {
     }
     var commands = CommandMap()
     var scroll = ScrollSettings()
+    var remap = RemapSettings()
     var basicKeys: [KeyChord] {
         (search == .off ? [] : [KeyChord(search.code,search.flags)]) + (rescue ? [KeyChord(kVK_ANSI_R)] : [])
     }
@@ -57,10 +59,12 @@ struct InputSettings: Equatable, Codable {
             guideEnabled = false
             commands.enabled = false
             scroll.enabled = false
+            remap.enabled = false
         case .all: self = defaults
         case .tab:
             switch tab {
             case .scroll: scroll = defaults.scroll
+            case .remap: remap = defaults.remap
             case .gestures:
                 commands.directions = defaults.commands.directions
                 commands.menuDrag = defaults.commands.menuDrag
@@ -91,7 +95,7 @@ extension Preferences {
     var inputs: InputSettings {
         get {
             InputSettings(search:search,cycle:cycle,rescue:rescue,shortcutGuide:shortcutGuide,
-                          commands:map,scroll:scroll ?? ScrollSettings())
+                          commands:map,scroll:scroll ?? ScrollSettings(),remap:remap ?? RemapSettings())
         }
         set {
             search = newValue.search
@@ -100,6 +104,7 @@ extension Preferences {
             shortcutGuide = newValue.shortcutGuide
             commands = newValue.commands
             scroll = newValue.scroll
+            remap = newValue.remap
         }
     }
 }
@@ -131,7 +136,10 @@ extension DeckModel {
         if !testing { value.write(.standard) }
         if prior.search != next.search || prior.cycle != next.cycle || prior.rescue != next.rescue ||
             prior.guideEnabled != next.guideEnabled || prior.commands != next.commands { syncHotkeys() }
-        else if prior.scroll != next.scroll { syncScroll() }
+        else {
+            if prior.scroll != next.scroll { syncScroll() }
+            if prior.remap != next.remap { syncRemap() }
+        }
     }
     func changeInputs(_ edit:(inout InputSettings) -> Void) {
         var next = inputs

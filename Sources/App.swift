@@ -63,6 +63,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     lazy var keys = Hotkeys()
     lazy var gesture = PointerGesture(showHUD:!testMode)
     private let scrollFilter = ScrollFilter()
+    private let remapper = KeyRemapper()
     private let commandTab = CommandTab()
     private let outline = WindowOutline()
     private let linkedResize = LinkedResize()
@@ -159,6 +160,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.install()
         }
         model.syncScroll = { [weak self] in self?.configureScrolling() }
+        model.syncRemap = { [weak self] in self?.configureRemap() }
         scrollFilter.observed = { [weak self] device in
             guard let self, self.model.page == .commands, self.model.inputTab == .scroll,
                   !self.model.demo, self.model.lastScroll != device, self.panel.isVisible else { return }
@@ -244,8 +246,10 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Menu bar apps send no launch notification, so watch the list to notice other window managers.
         appWatch = NSWorkspace.shared.observe(\.runningApplications) { [weak self] _,_ in
             DispatchQueue.main.async {
-                guard let self, self.model.rival != RivalManager.running() else { return }
-                self.install()
+                guard let self else { return }
+                if self.model.rival != RivalManager.running() { self.install() }
+                else if self.model.prefs.remap?.enabled == true,
+                        (self.model.remapState == .karabiner) != KeyRemapper.karabinerRunning { self.configureRemap() }
             }
         }
     }
@@ -293,8 +297,21 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         scrollFilter.configure(model.prefs.scroll ?? ScrollSettings(),access:model.access && !testMode && !model.paused)
         model.scrollActive = scrollFilter.active
     }
+    /// Unlike the shortcuts, this needs no permission and keeps working while they are paused.
+    private func configureRemap() {
+        guard !testMode else { return }
+        let settings = model.prefs.remap ?? RemapSettings()
+        let key = settings.enabled && settings.hangul != .off ? InputSourceKey.current() : nil
+        if model.inputSourceKey != key { model.inputSourceKey = key }
+        let pairs = settings.mappings(inputSource:key)
+        let resting = settings.enabled && KeyRemapper.karabinerRunning
+        let done = remapper.apply(resting ? [] : pairs)
+        let state: RemapState = resting ? .karabiner : pairs.isEmpty ? .off : done ? .active : .failed
+        if model.remapState != state { model.remapState = state }
+    }
     private func install() {
         configureScrolling()
+        configureRemap()
         shortcutGuide.configure()
         gesture.cancel()
         gestureKey = nil
@@ -313,6 +330,8 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item?.button?.toolTip = model.failedKeys.isEmpty ? "DachsDeck · \(model.prefs.searchHint) · 우클릭으로 메뉴 열기" : "DachsDeck · 단축키 충돌  " + model.failedKeys.joined(separator:" ")
     }
     private func recheck() {
+        // The input source key may have changed in System Settings meanwhile.
+        if panel.isVisible && !model.demo && model.page == .commands && model.inputTab == .remap { configureRemap() }
         if model.page == .settings && !model.demo && panel.isVisible {
             model.readLogin()
             let permitted = CGPreflightScreenCaptureAccess()
@@ -700,6 +719,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         shortcutGuide.stop()
         scrollFilter.stop()
+        if !testMode { remapper.stop() }
         commandTab.stop()
         drag.stop()
         gesture.cancel()

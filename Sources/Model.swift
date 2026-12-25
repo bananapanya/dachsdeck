@@ -48,6 +48,9 @@ final class DeckModel: ObservableObject {
     @Published var scrollActive = false
     @Published var lastScroll: ScrollDevice?
     var syncScroll: () -> Void = {}
+    @Published var remapState = RemapState.off
+    @Published var inputSourceKey: RemapKey?
+    var syncRemap: () -> Void = {}
     @Published var ruleID: String?
     @Published var demoRules = WindowRules()
     @Published var excludedWindows = Set<UUID>()

@@ -197,6 +197,7 @@ extension DachsDeck {
         checkFlow(check)
         InputChecks.scroll(check)
         InputChecks.settings(check)
+        RemapChecks.run(check)
         MenuShortcuts.check(check)
         MacShortcuts.check(check)
         ShortcutSearch.check(check)
@@ -219,7 +220,7 @@ extension DachsDeck {
         print(path.path, rep.pixelsWide, rep.pixelsHigh)
     }
     private func render(_ folder: URL, index: Int) {
-        let names = ["Welcome","DachsDeck","Group","Guide","SwitchSettings","Worksets","Rescue","QuickSwitch","Swap","Rules","Pair","Shortcuts","Gestures","Scroll","MacKeys","Advanced","Inspector","Ratio","Timeline","Light","Fill","Profile","Overview","Aero","Strip","Single","Icons","List","Grouped","Settings","Permission","Tabs","AllTabs","Spread","AppSwitch"]
+        let names = ["Welcome","DachsDeck","Group","Guide","SwitchSettings","Worksets","Rescue","QuickSwitch","Swap","Rules","Pair","Shortcuts","Gestures","Scroll","MacKeys","Advanced","Inspector","Ratio","Timeline","Light","Fill","Profile","Overview","Aero","Strip","Single","Icons","List","Grouped","Settings","Permission","Tabs","AllTabs","Spread","AppSwitch","Remap"]
         DispatchQueue.main.asyncAfter(deadline:.now()+0.25) {
             guard let view = self.panel.contentView else { exit(2) }
             self.savePreview(view,to:folder.appendingPathComponent(names[index]+".png"))
@@ -354,6 +355,15 @@ extension DachsDeck {
                 m.choose(m.rows[0])
                 m.cycleKey(1,sameApp:true)
                 self.panel.setContentSize(SwitchStyle.overview.size(in:CGSize(width:1100,height:690),count:m.filtered.count))
+            case 34:
+                let m = self.model
+                self.panel.appearance = nil
+                m.show(preview:true)
+                m.selectSettings(.input(.remap))
+                m.changeInputs {
+                    $0.remap = RemapSettings(enabled:true,hangul:.command,pairs:[KeyPair(from:.capsLock,to:.escape)])
+                }
+                self.panel.setContentSize(NSSize(width:RootView.width,height:RootView.height))
             default: self.renderShortcutGuide(folder); return
             }
             self.render(folder,index:index+1)

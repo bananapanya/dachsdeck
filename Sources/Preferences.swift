@@ -37,6 +37,7 @@ struct Preferences: Equatable, Codable {
     var options: DeckOptions?
     var commands: CommandMap?
     var scroll: ScrollSettings?
+    var remap: RemapSettings?
     var inputBackup: InputSettings?
     var rules: WindowRules?
     var order: WindowOrder? // Older preferences decode without a sort choice.
@@ -82,6 +83,7 @@ extension Preferences {
         options = c.optional(.options)
         commands = c.optional(.commands)
         scroll = c.optional(.scroll)
+        remap = c.optional(.remap)
         inputBackup = c.optional(.inputBackup)
         rules = c.optional(.rules)
         order = c.optional(.order)
@@ -200,7 +202,7 @@ extension Page {
 
 enum SettingsSection:Hashable {
     case general, switcher, rules, input(InputTab), files
-    static let sections:[Self] = [.general,.switcher,.rules,.input(.shortcuts),.input(.gestures),.input(.scroll),.input(.mac),.files]
+    static let sections:[Self] = [.general,.switcher,.rules,.input(.shortcuts),.input(.gestures),.input(.scroll),.input(.remap),.input(.mac),.files]
     var name:String {
         switch self {
         case .general: return "일반"
@@ -218,6 +220,7 @@ enum SettingsSection:Hashable {
         case .input(.shortcuts): return "keyboard"
         case .input(.gestures): return "hand.draw"
         case .input(.scroll): return "computermouse"
+        case .input(.remap): return "arrow.left.arrow.right.square"
         case .input(.mac): return "command"
         case .files: return "square.and.arrow.down"
         }

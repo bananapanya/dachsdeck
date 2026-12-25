@@ -8,6 +8,15 @@ struct CommandsView: View {
     private var map: CommandMap { model.commands }
     private var tab: InputTab { model.inputTab }
     private var isScroll: Bool { tab == .scroll }
+    private var isRemap: Bool { tab == .remap }
+    private var heading: String {
+        switch tab {
+        case .gestures: return "방향별 동작"
+        case .scroll: return "기기별 스크롤 방향"
+        case .remap: return "키보드의 키 바꾸기"
+        default: return "macOS 기본 단축키와 제스처"
+        }
+    }
 
     var body: some View {
         VStack(spacing:0) {
@@ -23,15 +32,16 @@ struct CommandsView: View {
                     }.padding(.horizontal,10).frame(width:285,height:31)
                         .background(Color.surface,in:RoundedRectangle(cornerRadius:7))
                 } else {
-                    Text(tab == .gestures ? "방향별 동작" : isScroll ? "기기별 스크롤 방향" : "macOS 기본 단축키와 제스처")
+                    Text(heading)
                         .font(.system(size:15,weight:.semibold))
                 }
                 Spacer()
                 if tab != .mac {
-                    let title = isScroll ? "기기별 설정 사용" : "배치 단축키와 제스처"
-                    Toggle(title,isOn:Binding(get:{ isScroll ? model.scroll.enabled : map.enabled },set:{ on in
+                    let title = isScroll ? "기기별 설정 사용" : isRemap ? "키 바꾸기 사용" : "배치 단축키와 제스처"
+                    Toggle(title,isOn:Binding(get:{ isScroll ? model.scroll.enabled : isRemap ? model.inputs.remap.enabled : map.enabled },set:{ on in
                         resetting = nil
                         if isScroll { model.changeInputs { $0.scroll.enabled = on } }
+                        else if isRemap { model.changeInputs { $0.remap.enabled = on } }
                         else { model.changeCommands { $0.enabled = on } }
                     })).toggleStyle(.switch).controlSize(.small)
                 }
@@ -40,6 +50,7 @@ struct CommandsView: View {
             case .shortcuts: keyboard
             case .gestures: gestures
             case .scroll: ScrollSettingsView(model:model)
+            case .remap: RemapSettingsView(model:model)
             case .mac: NativeKeysView(model:model)
             }
             Color.line.frame(height:1)
@@ -62,7 +73,7 @@ struct CommandsView: View {
                 small("확인") { model.resetInputs(scope); resetting = nil; query = "" }
             } else {
                 Text(status).font(.system(size:12)).lineLimit(2)
-                    .foregroundStyle(!model.message.isEmpty || (!isScroll && !model.failedKeys.isEmpty) ? Color.warm : Color.muted)
+                    .foregroundStyle(!model.message.isEmpty || (!isScroll && !isRemap && !model.failedKeys.isEmpty) ? Color.warm : Color.muted)
                 Spacer(minLength:4)
                 if !model.access && !model.demo && tab == .shortcuts {
                     small("권한 설정") { model.request() }
@@ -97,6 +108,7 @@ struct CommandsView: View {
         if model.recording != nil { return "⌃ ⌥ ⇧ ⌘ 중 두 개 이상과 다른 키 입력 · Esc 취소" }
         if model.demo { return "예시 모드 · 변경 사항은 저장되지 않습니다" }
         if tab == .mac { return "트랙패드 동작은 시스템 설정에 따라 다릅니다." }
+        if isRemap { return "끄면 바로 원래 키로 돌아갑니다." }
         if model.paused { return "단축키와 스크롤 일시 중지됨" }
         if isScroll { return "끄면 macOS 스크롤 설정으로 돌아갑니다." }
         if !model.failedKeys.isEmpty { return "등록 실패  " + model.failedKeys.joined(separator:"  ") }
