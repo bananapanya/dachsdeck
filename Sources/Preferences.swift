@@ -1,32 +1,12 @@
 import AppKit
-import Carbon.HIToolbox
 import ServiceManagement
 import SwiftUI
-
-enum SearchKey: String, CaseIterable, Codable {
-    case space = "⌃⌥Space", d = "⌃⌥D", k = "⌃⌥K", shiftSpace = "⌃⇧Space", off = "사용 안 함"
-    var code: Int {
-        switch self {
-        case .d: return kVK_ANSI_D
-        case .k: return kVK_ANSI_K
-        default: return kVK_Space
-        }
-    }
-    var flags: Int { self == .shiftSpace ? controlKey | shiftKey : controlKey | optionKey }
-}
-enum CycleKey: String, CaseIterable, Codable {
-    case option = "⌥ Tab", command = "⌘ Tab", extra = "⌃⌥ Tab", off = "사용 안 함"
-    var flags: Int { self == .command ? cmdKey : self == .extra ? controlKey | optionKey : optionKey }
-    var releaseFlag: NSEvent.ModifierFlags { self == .command ? .command : .option }
-    /// The same modifiers with the key above Tab walk through the windows of the app in front.
-    /// macOS already does that with ⌘`, so there is none while ⌘Tab is the switch key.
-    var appKey: String? { self == .option ? "⌥ `" : self == .extra ? "⌃⌥ `" : nil }
-}
 
 struct Preferences: Equatable, Codable {
     var search: SearchKey = .space
     var cycle: CycleKey = .option
     var rescue = true
+    var rescueKey: KeyChord? // Only a key other than the default is stored.
     var shortcutGuide: Bool? // Missing in older preferences and their input backups.
     var guideEnabled: Bool { shortcutGuide ?? true }
     /// True while the key above Tab starts a switch between the windows of one app from anywhere.
@@ -45,7 +25,7 @@ struct Preferences: Equatable, Codable {
     var map: CommandMap {
         if let commands { return commands }
         var value = CommandMap()
-        value.yield(to:InputSettings(search:search,rescue:rescue).basicKeys)
+        value.yield(to:InputSettings(search:search,cycle:cycle,rescue:rescue,rescueKey:rescueKey).basicKeys)
         return value
     }
     static let key = "preferences.v2"
@@ -63,7 +43,7 @@ struct Preferences: Equatable, Codable {
         value.gap = db.bool(forKey:"spacing") ? 8 : 0
         return value
     }
-    var searchHint: String { search == .off ? "메뉴 막대" : search.rawValue }
+    var searchHint: String { search == .off ? "메뉴 막대" : search.label }
     func write(_ db: UserDefaults) {
         if let data = try? JSONEncoder().encode(self) { db.set(data,forKey:Self.key) }
     }
@@ -76,6 +56,7 @@ extension Preferences {
         search = c.value(.search,or:search)
         cycle = c.value(.cycle,or:cycle)
         rescue = c.value(.rescue,or:rescue)
+        rescueKey = c.optional(.rescueKey).flatMap { BasicSlot.rescue.accepts($0) ? $0 : nil }
         shortcutGuide = c.optional(.shortcutGuide)
         quiet = c.value(.quiet,or:quiet)
         singleClick = c.value(.singleClick,or:singleClick)
@@ -188,7 +169,7 @@ extension DeckModel {
         if old.gap != prefs.gap { gap = CGFloat(prefs.gap) }
         if !testing { prefs.write(.standard) }
         if old.options != prefs.options { appearanceChanged() }
-        if old.search != prefs.search || old.cycle != prefs.cycle || old.rescue != prefs.rescue ||
+        if old.search != prefs.search || old.cycle != prefs.cycle || old.rescue != prefs.rescue || old.rescueKey != prefs.rescueKey ||
             old.guideEnabled != prefs.guideEnabled || old.commands != prefs.commands || old.slots != prefs.slots ||
             old.options?.grab != prefs.options?.grab || old.options?.shareKeys != prefs.options?.shareKeys ||
             old.appCycle != prefs.appCycle { syncHotkeys() }

@@ -114,7 +114,7 @@ struct AdvancedSettings:View {
                 Color.line.frame(width:1)
                 VStack(alignment:.leading,spacing:16) {
                     Label("업데이트",systemImage:"arrow.triangle.2.circlepath").font(.headline)
-                    Toggle("자동 업데이트",isOn:Binding(get:{ model.options.autoUpdate },set:{ model.configure(\.autoUpdate,$0) }))
+                    Toggle("업데이트 자동 확인",isOn:Binding(get:{ model.options.autoUpdate },set:{ model.configure(\.autoUpdate,$0) }))
                         .toggleStyle(.switch).controlSize(.small).disabled(updater.blocked != nil)
                     Text("하루 한 번 GitHub에서 확인합니다. 새 버전은 Mac을 5분 넘게 쓰지 않을 때 설치하고 DachsDeck을 다시 엽니다.")
                         .font(.system(size:12)).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
@@ -128,7 +128,7 @@ struct AdvancedSettings:View {
                             Button("취소",action:updater.cancel).disabled(updater.installing)
                         }
                     }
-                    Text("현재 버전 " + UpdatePackage.current + (updater.status.isEmpty ? "" : " · " + updater.status))
+                    Text("현재 버전 " + UpdatePackage.current + (updater.summary.isEmpty ? "" : " · " + updater.summary))
                         .lineLimit(3).foregroundStyle(Color.muted)
                     if let reason = updater.blocked {
                         Text(reason).font(.system(size:12)).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)

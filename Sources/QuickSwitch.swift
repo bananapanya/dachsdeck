@@ -109,6 +109,9 @@ extension DeckModel {
         return state.placements(row,partner:originWindow,screen:screen,screens:screens,gap:gap)
     }
 
+    /// Every key that switchKey and the key above Tab answer to.
+    static let switchKeys: Set<Int> = [kVK_Space,kVK_Return,kVK_LeftArrow,kVK_RightArrow,kVK_UpArrow,kVK_DownArrow,kVK_ANSI_Grave,
+        kVK_ANSI_V,kVK_ANSI_G,kVK_ANSI_E,kVK_ANSI_I,kVK_ANSI_W,kVK_ANSI_H,kVK_ANSI_N,kVK_ANSI_Q,kVK_ANSI_X,kVK_ANSI_M,kVK_ANSI_S,kVK_ANSI_F]
     func switchKey(_ k: Int, shift: Bool, repeated: Bool) -> Bool {
         switch k {
         case kVK_Space: hold = false; focus()

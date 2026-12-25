@@ -90,9 +90,10 @@ struct KeyChord: Codable, Hashable {
         return modifiers & mask == modifiers && modifiers.nonzeroBitCount >= 2 && Self.labels[code] != nil
     }
     var label: String {
-        var s = ""
-        for (flag,text) in [(controlKey,"⌃"),(optionKey,"⌥"),(shiftKey,"⇧"),(cmdKey,"⌘")] where modifiers & flag != 0 { s += text }
-        return s + (Self.labels[code] ?? "?")
+        symbols + (Self.labels[code] ?? (code == kVK_Tab ? "Tab" : "?"))
+    }
+    var symbols: String {
+        [(controlKey,"⌃"),(optionKey,"⌥"),(shiftKey,"⇧"),(cmdKey,"⌘")].filter { modifiers & $0.0 != 0 }.map(\.1).joined()
     }
 }
 
@@ -180,12 +181,10 @@ extension Preferences {
         for key in [kVK_LeftArrow,kVK_RightArrow,kVK_UpArrow,kVK_DownArrow] {
             result[KeyChord(key,cmdKey | shiftKey)] = "이웃 창 전환"
         }
-        if search != .off { result[KeyChord(search.code,search.flags)] = "창 검색" }
-        if rescue { result[KeyChord(kVK_ANSI_R)] = "숨은 창 찾기" }
-        if cycle != .off {
-            result[KeyChord(kVK_Tab,cycle.flags)] = "창 전환"
-            result[KeyChord(kVK_Tab,cycle.flags | shiftKey)] = "역순 전환"
-        }
+        if let key = search.chord { result[key] = "창 검색" }
+        if let key = inputs.rescueChord { result[key] = "숨은 창 찾기" }
+        if let key = cycle.chord { result[key] = "창 전환" }
+        if let key = cycle.back { result[key] = "역순 전환" }
         return result
     }
 }

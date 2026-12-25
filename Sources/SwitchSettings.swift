@@ -14,10 +14,11 @@ struct SwitchSettings:View {
             HStack {
                 Text("전환 키").fontWeight(.semibold)
                 Picker("전환 키",selection:hotkey) {
-                    ForEach([CycleKey.command,.option,.extra,.off],id:\.self) { item in
-                        Text(item.rawValue).tag(item)
+                    ForEach(CycleKey.named.contains(model.inputs.cycle) ? CycleKey.named : [model.inputs.cycle] + CycleKey.named,id:\.self) { item in
+                        Text(item.label).tag(item)
                     }
-                }.pickerStyle(.segmented).labelsHidden().frame(width:344)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                Button("다른 키…") { model.beginRecording(.cycle) }
                 Spacer()
                 if let key = model.inputs.cycle.appKey {
                     Toggle("\(key) (Tab 위의 키)로 같은 앱의 창만 전환",isOn:Binding(get:{ model.options.appCycle },set:{ model.configure(\.appCycle,$0) }))

@@ -15,6 +15,7 @@ extension InputSettings {
         search = c.value(.search,or:search)
         cycle = c.value(.cycle,or:cycle)
         rescue = c.value(.rescue,or:rescue)
+        rescueKey = c.optional(.rescueKey).flatMap { BasicSlot.rescue.accepts($0) ? $0 : nil }
         shortcutGuide = c.optional(.shortcutGuide)
         commands = c.value(.commands,or:commands)
         scroll = c.value(.scroll,or:scroll)
@@ -27,6 +28,7 @@ struct InputSettings: Equatable, Codable {
     var search: SearchKey = .space
     var cycle: CycleKey = .option
     var rescue = true
+    var rescueKey: KeyChord?
     var shortcutGuide: Bool?
     var guideEnabled: Bool {
         get { shortcutGuide ?? true }
@@ -36,7 +38,7 @@ struct InputSettings: Equatable, Codable {
     var scroll = ScrollSettings()
     var remap = RemapSettings()
     var basicKeys: [KeyChord] {
-        (search == .off ? [] : [KeyChord(search.code,search.flags)]) + (rescue ? [KeyChord(kVK_ANSI_R)] : [])
+        [search.chord,rescueChord,cycle.chord,cycle.back].compactMap { $0 }
     }
     var basicCollision: (KeyChord,DeckCommand)? {
         for key in basicKeys {
@@ -74,6 +76,7 @@ struct InputSettings: Equatable, Codable {
                 search = defaults.search
                 cycle = defaults.cycle
                 rescue = defaults.rescue
+                rescueKey = defaults.rescueKey
                 guideEnabled = defaults.guideEnabled
             case .mac: break
             }
@@ -94,13 +97,14 @@ struct InputSettings: Equatable, Codable {
 extension Preferences {
     var inputs: InputSettings {
         get {
-            InputSettings(search:search,cycle:cycle,rescue:rescue,shortcutGuide:shortcutGuide,
+            InputSettings(search:search,cycle:cycle,rescue:rescue,rescueKey:rescueKey,shortcutGuide:shortcutGuide,
                           commands:map,scroll:scroll ?? ScrollSettings(),remap:remap ?? RemapSettings())
         }
         set {
             search = newValue.search
             cycle = newValue.cycle
             rescue = newValue.rescue
+            rescueKey = newValue.rescueKey
             shortcutGuide = newValue.shortcutGuide
             commands = newValue.commands
             scroll = newValue.scroll
@@ -122,7 +126,7 @@ extension DeckModel {
     var scroll: ScrollSettings { inputs.scroll }
 
     // Only the input subset is snapshotted. Restoring never changes login, worksets or rules.
-    private func commitInputs(_ next: InputSettings, backup:InputSettings?) {
+    func commitInputs(_ next: InputSettings, backup:InputSettings?) {
         recording = nil
         transferKey = nil
         message = ""
@@ -134,7 +138,7 @@ extension DeckModel {
         let prior = prefs.inputs
         prefs = value
         if !testing { value.write(.standard) }
-        if prior.search != next.search || prior.cycle != next.cycle || prior.rescue != next.rescue ||
+        if prior.search != next.search || prior.cycle != next.cycle || prior.rescue != next.rescue || prior.rescueKey != next.rescueKey ||
             prior.guideEnabled != next.guideEnabled || prior.commands != next.commands { syncHotkeys() }
         else {
             if prior.scroll != next.scroll { syncScroll() }

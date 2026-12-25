@@ -198,6 +198,7 @@ extension DachsDeck {
         InputChecks.scroll(check)
         InputChecks.settings(check)
         RemapChecks.run(check)
+        BasicKeyChecks.run(check)
         MenuShortcuts.check(check)
         MacShortcuts.check(check)
         ShortcutSearch.check(check)

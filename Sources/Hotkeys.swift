@@ -54,19 +54,19 @@ final class Hotkeys {
             if status == noErr, let ref { refs.append(ref); registered[id] = key }
             else { failed.append(name) }
         }
-        if prefs.search != .off { register(1,prefs.search.rawValue,prefs.search.code,prefs.search.flags) }
-        if access && prefs.cycle != .off && prefs.cycle != .command {
-            register(2,prefs.cycle.rawValue,kVK_Tab,prefs.cycle.flags)
-            register(3,"⇧" + prefs.cycle.rawValue,kVK_Tab,prefs.cycle.flags | shiftKey)
+        if let key = prefs.search.chord { register(1,key.label,key.code,key.modifiers) }
+        if access, prefs.cycle != .command, let key = prefs.cycle.chord {
+            register(2,prefs.cycle.label,key.code,key.modifiers)
+            register(3,"⇧" + prefs.cycle.label,key.code,key.modifiers | shiftKey)
             // A key someone gave to a command of their own stays with that command.
-            let taken: Set<KeyChord> = prefs.map.enabled ? Set(prefs.map.keys.values) : []
-            if prefs.appCycle, let name = prefs.cycle.appKey {
-                for (id,flags) in [(5,prefs.cycle.flags),(6,prefs.cycle.flags | shiftKey)] where !taken.contains(KeyChord(kVK_ANSI_Grave,flags)) {
+            let taken = Set(prefs.inputs.basicKeys).union(prefs.map.enabled ? Array(prefs.map.keys.values) : [])
+            if prefs.appCycle, let name = prefs.cycle.appKey, let same = prefs.cycle.appChord {
+                for (id,flags) in [(5,same.modifiers),(6,same.modifiers | shiftKey)] where !taken.contains(KeyChord(kVK_ANSI_Grave,flags)) {
                     register(id,(id == 6 ? "⇧" : "") + name,kVK_ANSI_Grave,flags)
                 }
             }
         }
-        if access && prefs.rescue { register(4,"⌃⌥R",kVK_ANSI_R,controlKey | optionKey) }
+        if access, let key = prefs.inputs.rescueChord { register(4,key.label,key.code,key.modifiers) }
         let map = prefs.map
         if access && map.enabled {
             for (index,command) in ([DeckCommand.gesture] + DeckCommand.all(library)).enumerated() {
@@ -93,12 +93,12 @@ extension DeckModel {
         let k = Int(e.keyCode)
         let modifiers = e.modifierFlags
         let cmd = modifiers.contains(.command), shift = modifiers.contains(.shift)
-        if page == .commands && recording != nil {
+        if page == .commands && capturingKey {
             if k == kVK_Escape { goBack() }
-            else if !e.isARepeat { record(KeyChord(e)) }
+            else if !e.isARepeat { capture(KeyChord(e)) }
             return true
         }
-        if hold && cmd && switchCycle == .command {
+        if hold && cmd && switchCycle.releaseFlag == .command {
             if k == kVK_Tab { cycleKey(shift ? -1 : 1); return true }
             if k == kVK_Escape { goBack(); return true }
             if switchKey(k,shift:shift,repeated:e.isARepeat) { return true }
@@ -137,8 +137,8 @@ extension DeckModel {
         }
         if k == kVK_Tab || k == kVK_ANSI_Grave {
             let delta = shift ? -1 : 1
-            let matches = prefs.cycle != .off && prefs.cycle != .command && modifiers.contains(.control) == (prefs.cycle == .extra)
-            let switching = modifiers.contains(.option) && !cmd && (demo || matches)
+            let pressed = KeyChord(kVK_Tab,KeyChord(e).modifiers & ~shiftKey)
+            let switching = demo ? modifiers.contains(.option) && !cmd : prefs.cycle != .command && prefs.cycle.chord == pressed
             if k == kVK_ANSI_Grave {
                 // During a switch it narrows that switch to one app, whatever the switch key is. Starting one is
                 // a choice in the settings, and without that or the switch keys this is a letter for the search field.

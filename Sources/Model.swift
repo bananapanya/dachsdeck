@@ -40,7 +40,8 @@ final class DeckModel: ObservableObject {
     @Published var loginBusy = false
     @Published var loginError = ""
     var settingsReturn: Page = .deck
-    @Published var recording: DeckCommand? { didSet { transferKey = nil } }
+    @Published var recording: DeckCommand? { didSet { transferKey = nil; basicRecording = nil } }
+    @Published var basicRecording: BasicSlot?
     @Published var transferKey: KeyTransfer?
     @Published var demoInputs = InputSettings(commands:CommandMap(enabled:true))
     @Published var demoBackup: InputSettings?
@@ -520,7 +521,7 @@ final class DeckModel: ObservableObject {
         close()
     }
     func goBack() {
-        if recording != nil { recording = nil; message = "" }
+        if capturingKey { recording = nil; message = "" }
         else if page.isSettings { page = settingsReturn; message = ""; focus() }
         else if page == .timeline || page == .inspector { page = .deck; message = ""; focus() }
         else if page == .nameSet { page = renaming ? .library : .deck; message = ""; focus() }

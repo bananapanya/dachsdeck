@@ -228,7 +228,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         commandTab.unavailable = { [weak self] in
             guard let self else { return }
             self.model.hold = false
-            let name = CycleKey.command.rawValue
+            let name = CycleKey.command.label
             if !self.model.failedKeys.contains(name) { self.model.failedKeys.append(name) }
         }
         keys.callback = { [weak self] id in self?.hotkey(id) }
@@ -324,7 +324,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if model.access && !model.paused && !testMode && (model.prefs.options ?? DeckOptions()).grab { _ = drag.start() }
         commandTab.stop()
         if model.prefs.cycle == .command && !model.paused && model.access && !testMode && !commandTab.start() {
-            model.failedKeys.append(CycleKey.command.rawValue)
+            model.failedKeys.append(CycleKey.command.label)
         }
         item?.button?.sendAction(on:menuGestures ? [.leftMouseDown,.rightMouseUp] : [.leftMouseUp,.rightMouseUp])
         item?.button?.toolTip = model.failedKeys.isEmpty ? "DachsDeck · \(model.prefs.searchHint) · 우클릭으로 메뉴 열기" : "DachsDeck · 단축키 충돌  " + model.failedKeys.joined(separator:" ")
@@ -436,14 +436,14 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             notice.image = NSImage(systemSymbolName:"arrow.down.circle",accessibilityDescription:nil)
             menu.addItem(.separator())
         }
-        let search = model.prefs.search
-        let searchKey:[SearchKey:String] = [.space:" ",.shiftSpace:" ",.d:"d",.k:"k"]
-        let showKey = !model.paused && !model.failedKeys.contains(search.rawValue)
-        let open = line("창 검색",#selector(openPanel),showKey ? searchKey[search] ?? "" : "")
-        open.keyEquivalentModifierMask = search == .shiftSpace ? [.control,.shift] : [.control,.option]
-        let rescue = model.prefs.rescue && !model.paused && model.access && !model.failedKeys.contains("⌃⌥R")
-        let hidden = line("숨은 창 찾기",#selector(recover),rescue ? "r" : "")
-        hidden.keyEquivalentModifierMask = [.control,.option]
+        func show(_ key:KeyChord?,on entry:NSMenuItem) {
+            guard let key, !model.paused, !model.failedKeys.contains(key.label) else { return }
+            entry.keyEquivalent = key.menuKey
+            entry.keyEquivalentModifierMask = key.menuModifiers
+        }
+        show(model.prefs.search.chord,on:line("창 검색",#selector(openPanel)))
+        let hidden = line("숨은 창 찾기",#selector(recover))
+        if model.access { show(model.prefs.inputs.rescueChord,on:hidden) }
         hidden.isEnabled = model.access
         line("저장한 배치…",#selector(worksets)).isEnabled = model.access && !model.savedSets.isEmpty
         line("배치 기록…",#selector(history)).isEnabled = model.access && !model.undoStack.isEmpty
@@ -601,8 +601,8 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func hotkey(_ id: Int) {
         shortcutGuide.cancel()
         guard !model.paused || id == 1 else { return }
-        if model.recording != nil, let key = keys.registered[id] {
-            model.record(key)
+        if model.capturingKey, let key = keys.registered[id] {
+            model.capture(key)
             return
         }
         if model.busy { toast("창 배치가 끝나면 다시 여세요"); return }

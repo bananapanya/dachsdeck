@@ -25,7 +25,7 @@ struct CommandsView: View {
                     HStack {
                         Image(systemName:"magnifyingglass").foregroundStyle(Color.muted)
                         LiveField(text:$query,prompt:"기능 또는 키 검색",command:{ model.processKey($0,composing:false) })
-                            .disabled(model.recording != nil)
+                            .disabled(model.capturingKey)
                         if !query.isEmpty {
                             GlyphButton(name:"xmark.circle",title:"검색 지우기",size:20,action:{ query = "" })
                         }
@@ -55,7 +55,7 @@ struct CommandsView: View {
             }
             Color.line.frame(height:1)
             footer
-        }.onChange(of:model.recording) { _,value in if value != nil { resetting = nil } }
+        }.onChange(of:model.capturingKey) { _,capturing in if capturing { resetting = nil } }
     }
 
     private var footer: some View {
@@ -105,6 +105,7 @@ struct CommandsView: View {
 
     private var status: String {
         if !model.message.isEmpty { return model.message }
+        if let slot = model.basicRecording { return slot.rule + " · Esc 취소" }
         if model.recording != nil { return "⌃ ⌥ ⇧ ⌘ 중 두 개 이상과 다른 키 입력 · Esc 취소" }
         if model.demo { return "예시 모드 · 변경 사항은 저장되지 않습니다" }
         if tab == .mac { return "트랙패드 동작은 시스템 설정에 따라 다릅니다." }
@@ -142,10 +143,8 @@ struct CommandsView: View {
             }.padding(.horizontal,26).padding(.bottom,18)
         }
     }
-    private var basicMatches:[String] {
-        let inputs = model.inputs
-        return [("창 검색",inputs.search.rawValue),("창 전환",inputs.cycle.rawValue),("숨은 창",inputs.rescue ? "⌃⌥R" : "사용 안 함")]
-            .filter { model.bindingMatches(query,title:$0.0,key:$0.1) }.map { $0.0 }
+    private var basicMatches:[BasicSlot] {
+        BasicSlot.allCases.filter { model.bindingMatches(query,title:$0.title,key:model.inputs.label($0)) }
     }
     private func input<T>(_ field:WritableKeyPath<InputSettings,T>) -> Binding<T> {
         Binding(get:{ model.inputs[keyPath:field] },set:{ value in model.changeInputs { $0[keyPath:field] = value } })
@@ -180,27 +179,16 @@ struct CommandsView: View {
         VStack(alignment:.leading,spacing:7) {
             Text("기본 단축키")
                 .font(.system(size:12.5,weight:.semibold))
-            HStack(spacing:22) {
-                if basicMatches.contains("창 검색") {
-                    Picker("창 검색",selection:input(\.search)) {
-                        ForEach(SearchKey.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                    }.frame(width:206)
+            HStack(spacing:4) {
+                ForEach(basicMatches,id:\.self) { slot in
+                    HStack(spacing:8) {
+                        Text(slot.title).lineLimit(1)
+                        Spacer(minLength:4)
+                        basicRecorder(slot)
+                    }.padding(.horizontal,12).frame(maxWidth:.infinity).frame(height:42)
+                        .background(Color.surface,in:RoundedRectangle(cornerRadius:6))
                 }
-                if basicMatches.contains("창 전환") {
-                    Picker("창 전환",selection:input(\.cycle)) {
-                        ForEach(CycleKey.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                    }.frame(width:210)
-                }
-                if basicMatches.contains("숨은 창") {
-                    Toggle("숨은 창  ⌃⌥R",isOn:input(\.rescue)).toggleStyle(.switch).controlSize(.small)
-                }
-                Spacer()
-                if model.inputs.search != .space || model.inputs.cycle != .option || !model.inputs.rescue {
-                    GlyphButton(name:"arrow.counterclockwise",title:"기본 단축키 3개 복원",size:23,action:{
-                        model.changeInputs { $0.search = .space; $0.cycle = .option; $0.rescue = true }
-                    })
-                }
-            }.padding(.horizontal,14).frame(height:42).background(Color.surface,in:RoundedRectangle(cornerRadius:6))
+            }
         }
     }
     @ViewBuilder
@@ -227,21 +215,38 @@ struct CommandsView: View {
         let key = map.keys[cmd]
         let capturing = model.recording == cmd
         let conflict = key.map { model.failedKeys.contains($0.label) } ?? false
-        return HStack(spacing:3) {
-            PadButton("단축키 지정 · " + cmd.title(model.library),active:capturing,solid:true,action:{
+        return keyButton(cmd.title(model.library),key?.label,capturing:capturing,changed:key != CommandMap().keys[cmd],
+                         tint:conflict ? .warm : model.withheld(cmd) ? .faint : nil,
+                         record:{ model.recording = capturing ? nil : cmd },
+                         restore:{ model.restoreKey(cmd) },
+                         clear:{ model.changeCommands { $0.keys[cmd] = nil } })
+    }
+    private func basicRecorder(_ slot:BasicSlot) -> some View {
+        let key = model.inputs.chord(slot), label = model.inputs.label(slot)
+        let capturing = model.basicRecording == slot
+        return keyButton(slot.title,key == nil ? nil : label,capturing:capturing,changed:key != InputSettings().chord(slot),
+                         tint:model.failedKeys.contains(label) ? .warm : nil,
+                         record:{ if capturing { model.recording = nil } else { model.beginRecording(slot) } },
+                         restore:{ model.changeInputs { $0.restore(slot) } },
+                         clear:{ model.changeInputs { $0.set(slot,nil) } })
+    }
+    private func keyButton(_ title:String,_ label:String?,capturing:Bool,changed:Bool,tint:Color?,
+                           record:@escaping () -> Void,restore:@escaping () -> Void,clear:@escaping () -> Void) -> some View {
+        HStack(spacing:3) {
+            PadButton("단축키 지정 · " + title,active:capturing,solid:true,action:{
                 resetting = nil
                 model.message = ""
-                model.recording = capturing ? nil : cmd
+                record()
             }) {
-                Text(capturing ? "키 입력…" : key?.label ?? "지정")
-                    .font(.system(size:13,weight:.medium)).foregroundStyle(conflict ? Color.warm : model.withheld(cmd) ? Color.faint : capturing ? .accent : key == nil ? .muted : .primary)
+                Text(capturing ? "키 입력…" : label ?? "지정")
+                    .font(.system(size:13,weight:.medium)).foregroundStyle(tint ?? (capturing ? .accent : label == nil ? .muted : .primary))
                     .padding(.horizontal,11).frame(minWidth:84,minHeight:27)
             }
-            if key != CommandMap().keys[cmd] {
-                GlyphButton(name:"arrow.counterclockwise",title:"이 기능의 기본값 복원",size:23,action:{ model.restoreKey(cmd) })
+            if changed {
+                GlyphButton(name:"arrow.counterclockwise",title:"이 기능의 기본값 복원",size:23,action:restore)
             }
-            if key != nil {
-                GlyphButton(name:"xmark.circle",title:"단축키 해제",size:23,action:{ model.changeCommands { $0.keys[cmd] = nil } })
+            if label != nil {
+                GlyphButton(name:"xmark.circle",title:"단축키 해제",size:23,action:clear)
             } else { Color.clear.frame(width:23,height:23) }
         }
     }

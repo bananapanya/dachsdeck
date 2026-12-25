@@ -151,10 +151,14 @@ final class DeckUpdater:ObservableObject {
     @Published var staged = false
     @Published var lastFailure:String?
     @Published private(set) var verifying = false
+    /// Percent of the download, or nil while the size is unknown.
+    @Published private(set) var progress:Int?
     @Published private(set) var installing = false
     // Set when this copy can never replace itself, such as a source build.
     @Published private(set) var blocked:String?
     private var pending:(URL,String)?
+    private var replacing:String?
+    private var watch:NSKeyValueObservation?
     private var timer:Timer?
     private var retry:Timer?
     private var automatic = false
@@ -187,18 +191,34 @@ final class DeckUpdater:ObservableObject {
         pending = nil
         staged = false
         verifying = false
+        stopWatching()
         available = nil
         status = ""
     }
     var stagedVersion:String? { staged ? pending?.1 : nil }
     // The version the new-version badge and menu notice refer to.
-    var pendingVersion:String? { stagedVersion ?? available }
+    var pendingVersion:String? { replacing ?? stagedVersion ?? available }
     // An update found by the automatic check waits for a moment when a restart disturbs nothing.
     var waitingForIdle:Bool { automatic && staged && !installing }
     var badge:String? {
+        if replacing != nil { return "설치 중" }
         if let version = stagedVersion { return "\(version) 설치 준비됨" }
         guard let version = available else { return nil }
-        return checking ? (verifying ? "검증 중" : "다운로드 중") : "새 버전 \(version)"
+        return checking ? (verifying ? "검증 중" : downloading) : "새 버전 \(version)"
+    }
+    private var downloading:String { "다운로드 중" + (progress.map { " \($0)%" } ?? "") }
+    /// The result line in the settings. It follows the download and says more than the badge has room for.
+    var summary:String {
+        guard checking, let version = available else { return status }
+        return "새 버전 \(version) " + (verifying ? "검증 중…" : downloading + (progress == nil ? "…" : ""))
+    }
+    static func percent(_ done:Int64,of total:Int64) -> Int? {
+        total > 0 ? Int(min(max(done,0),total) * 100 / total) : nil
+    }
+    private func stopWatching() {
+        watch?.invalidate()
+        watch = nil
+        progress = nil
     }
     func probe() {
         DispatchQueue.global(qos:.utility).async {
@@ -264,6 +284,7 @@ final class DeckUpdater:ObservableObject {
         guard !installing, let (url,version) = pending else { return }
         installing = true
         pending = nil
+        replacing = version
         restartWhenReady = false
         lastFailure = nil
         status = "새 버전 \(version) 설치 중…"
@@ -276,9 +297,10 @@ final class DeckUpdater:ObservableObject {
                 case .success:
                     // Still marked as installing: nothing else may start before the app quits.
                     if UpdatePackage.relaunch(app) { NSApp.terminate(nil) }
-                    else { self.status = "새 버전 \(version) 설치 완료 · DachsDeck을 종료한 뒤 다시 여세요" }
+                    else { self.replacing = nil; self.status = "새 버전 \(version) 설치 완료 · DachsDeck을 종료한 뒤 다시 여세요" }
                 case .failure(let error):
                     self.installing = false
+                    self.replacing = nil
                     self.status = ""
                     self.lastFailure = "업데이트 실패 · " + error.localizedDescription
                 }
@@ -306,7 +328,7 @@ final class DeckUpdater:ObservableObject {
         }
     }
     private func download(_ url:URL, version:String, token:UUID, network:URLSession) {
-        network.downloadTask(with:url) { file,response,error in
+        let task = network.downloadTask(with:url) { file,response,error in
             let result = Result<URL,Error> {
                 if let error { throw error }
                 guard (response as? HTTPURLResponse)?.statusCode == 200, let file,
@@ -323,6 +345,7 @@ final class DeckUpdater:ObservableObject {
                 }
                 self.checking = false
                 self.verifying = false
+                self.stopWatching()
                 switch result {
                 case .failure(let error):
                     self.restartWhenReady = false
@@ -336,7 +359,22 @@ final class DeckUpdater:ObservableObject {
                     if self.restartWhenReady { self.install() }
                 }
             }
-        }.resume()
+        }
+        // Only whole percents reach the interface, however often bytes arrive.
+        var shown:Int?
+        let watch = task.observe(\.countOfBytesReceived) { [weak self] task,_ in
+            let value = Self.percent(task.countOfBytesReceived,of:task.countOfBytesExpectedToReceive)
+            DispatchQueue.main.async {
+                guard let self, value != shown, self.generation == token, self.checking, !self.verifying else { return }
+                shown = value
+                self.progress = value
+            }
+        }
+        DispatchQueue.main.async {
+            guard self.generation == token, self.checking else { watch.invalidate(); return }
+            self.watch = watch
+        }
+        task.resume()
     }
     func installOnQuit() {
         // Quitting in the middle of an exchange waits for it to end.
