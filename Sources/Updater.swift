@@ -126,6 +126,21 @@ enum UpdatePackage {
               installed.compare(version,options:.numeric) != .orderedDescending else { throw Failure.version }
         guard trusted(app), renamex_np(app.path,staged.path,UInt32(RENAME_SWAP)) == 0 else { throw Failure.location }
     }
+
+    static let relaunchFlag = "--updated"
+    // Opens the app again once this process is gone. Two copies at once would compete for the same keys.
+    // The path and process number are passed as arguments and never become part of the script.
+    static func relaunch(_ app:URL, after pid:pid_t = getpid()) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath:"/bin/sh")
+        p.arguments = ["-c","n=0; while kill -0 \"$1\" 2>/dev/null; do n=$((n+1)); [ $n -gt 150 ] && exit 1; sleep 0.2; done; exec /usr/bin/open -g \"$2\" --args \"$3\"",
+                       "sh",String(pid),app.path,relaunchFlag]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { return false }
+        return true
+    }
 }
 
 final class DeckUpdater:ObservableObject {
@@ -136,6 +151,7 @@ final class DeckUpdater:ObservableObject {
     @Published var staged = false
     @Published var lastFailure:String?
     @Published private(set) var verifying = false
+    @Published private(set) var installing = false
     // Set when this copy can never replace itself, such as a source build.
     @Published private(set) var blocked:String?
     private var pending:(URL,String)?
@@ -143,6 +159,9 @@ final class DeckUpdater:ObservableObject {
     private var retry:Timer?
     private var automatic = false
     private var generation = UUID()
+    // Set when someone asked for this update, so it installs as soon as it is verified.
+    private var restartWhenReady = false
+    private let installer = DispatchQueue(label:"DachsDeck.update",qos:.userInitiated)
     private let network = URLSession(configuration:.ephemeral)
 
     func schedule(_ enabled:Bool) {
@@ -160,7 +179,9 @@ final class DeckUpdater:ObservableObject {
         if let timer { RunLoop.main.add(timer,forMode:.common) }
     }
     func cancel() {
+        guard !installing else { return }
         generation = UUID()
+        restartWhenReady = false
         if let (url,_) = pending { discard(url) }
         checking = false
         pending = nil
@@ -172,6 +193,8 @@ final class DeckUpdater:ObservableObject {
     var stagedVersion:String? { staged ? pending?.1 : nil }
     // The version the new-version badge and menu notice refer to.
     var pendingVersion:String? { stagedVersion ?? available }
+    // An update found by the automatic check waits for a moment when a restart disturbs nothing.
+    var waitingForIdle:Bool { automatic && staged && !installing }
     var badge:String? {
         if let version = stagedVersion { return "\(version) 설치 준비됨" }
         guard let version = available else { return nil }
@@ -188,7 +211,7 @@ final class DeckUpdater:ObservableObject {
         _ = rmdir(url.deletingLastPathComponent().path)
     }
     func check() {
-        guard !checking, !staged else { return }
+        guard !checking, !staged, !installing else { return }
         checking = true
         available = nil
         status = "확인 중…"
@@ -228,6 +251,40 @@ final class DeckUpdater:ObservableObject {
         RunLoop.main.add(next,forMode:.common)
         retry = next
     }
+    // One press: download, verify, replace the app and open it again.
+    func update() {
+        if staged { install(); return }
+        guard let version = available, blocked == nil else { return }
+        restartWhenReady = true
+        // The automatic check may already be downloading it. Then only the restart is added.
+        prepare(version)
+    }
+    // Replaces the app while it runs and restarts only if that worked, so a failure costs nothing.
+    func install() {
+        guard !installing, let (url,version) = pending else { return }
+        installing = true
+        pending = nil
+        restartWhenReady = false
+        lastFailure = nil
+        status = "새 버전 \(version) 설치 중…"
+        let app = Bundle.main.bundleURL
+        installer.async {
+            let result = Result<Void,Error> { try self.replace(app,with:url,version:version) }
+            DispatchQueue.main.async {
+                self.staged = false
+                switch result {
+                case .success:
+                    // Still marked as installing: nothing else may start before the app quits.
+                    if UpdatePackage.relaunch(app) { NSApp.terminate(nil) }
+                    else { self.status = "새 버전 \(version) 설치 완료 · DachsDeck을 종료한 뒤 다시 여세요" }
+                case .failure(let error):
+                    self.installing = false
+                    self.status = ""
+                    self.lastFailure = "업데이트 실패 · " + error.localizedDescription
+                }
+            }
+        }
+    }
     func prepare(_ version:String) {
         guard !checking, !staged, version == available, UpdatePackage.valid(version) else { return }
         let token = generation
@@ -240,6 +297,7 @@ final class DeckUpdater:ObservableObject {
                 DispatchQueue.main.async {
                     guard self.generation == token else { return }
                     self.checking = false
+                    self.restartWhenReady = false
                     self.status = UpdatePackage.Failure.location.localizedDescription
                 }
                 return
@@ -267,27 +325,31 @@ final class DeckUpdater:ObservableObject {
                 self.verifying = false
                 switch result {
                 case .failure(let error):
+                    self.restartWhenReady = false
                     self.status = error.localizedDescription
                     if self.automatic && error is URLError { self.retrySoon() }
                 case .success(let app):
                     self.pending = (app,version)
                     self.staged = true
                     self.available = nil
-                    self.status = "새 버전 \(version) 검증 완료 · 종료 시 설치"
+                    self.status = "새 버전 \(version) 설치 준비 완료"
+                    if self.restartWhenReady { self.install() }
                 }
             }
         }.resume()
     }
     func installOnQuit() {
+        // Quitting in the middle of an exchange waits for it to end.
+        installer.sync {}
         guard let (url,version) = pending else { return }
-        let app = Bundle.main.bundleURL
-        do {
-            try UpdatePackage.exchange(app,staged:url,version:version)
-            try? FileManager.default.trashItem(at:url,resultingItemURL:nil)
-            _ = rmdir(url.deletingLastPathComponent().path)
-        } catch {
-            discard(url)
-            UserDefaults.standard.set(error.localizedDescription,forKey:"lastUpdateError")
-        }
+        do { try replace(Bundle.main.bundleURL,with:url,version:version) }
+        catch { UserDefaults.standard.set(error.localizedDescription,forKey:"lastUpdateError") }
+    }
+    // The old version goes to the Trash. A new version that could not be put in place is deleted.
+    private func replace(_ app:URL, with url:URL, version:String) throws {
+        do { try UpdatePackage.exchange(app,staged:url,version:version) }
+        catch { discard(url); throw error }
+        try? FileManager.default.trashItem(at:url,resultingItemURL:nil)
+        _ = rmdir(url.deletingLastPathComponent().path)
     }
 }

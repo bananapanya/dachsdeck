@@ -189,12 +189,17 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if WindowBridge.permitted { self.model.refresh(background:true) }
                 else { self.model.setPermission(false) }
             }
+            if self.model.updater.waitingForIdle && !self.panel.isVisible && self.model.restartsQuietly &&
+                Self.idleTime() >= 300 { self.model.updater.install() }
         }
         // Nothing here is urgent. Let the system combine this wake-up with others.
         permissionsTimer?.tolerance = 0.5
         let db = UserDefaults.standard
-        if db.bool(forKey:"hasLaunched") && model.prefs.quiet && model.access {
+        // After an update the app comes back the way it was: in the menu bar, with no window in the way.
+        let updated = CommandLine.arguments.contains(UpdatePackage.relaunchFlag)
+        if db.bool(forKey:"hasLaunched") && (model.prefs.quiet || updated) && model.access {
             model.refresh(background:true)
+            if updated { toast("DachsDeck \(UpdatePackage.current) 업데이트 완료") }
         } else {
             show()
         }
@@ -407,7 +412,8 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             line(title,#selector(openLink(_:)),in:parent).representedObject = url
         }
         if let version = model.updater.pendingVersion {
-            let notice = line(model.updater.staged ? "DachsDeck \(version) 설치 준비됨" : "새 버전 \(version)",#selector(updateSettings))
+            let notice = line("새 버전 \(version) 설치 후 재시작",#selector(installUpdate))
+            notice.isEnabled = !model.updater.installing
             notice.image = NSImage(systemSymbolName:"arrow.down.circle",accessibilityDescription:nil)
             menu.addItem(.separator())
         }
@@ -470,7 +476,12 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         show()
         model.checkUpdates()
     }
-    @objc private func updateSettings() { showSettings(.files) }
+    // The settings page shows the progress, and the reason when this copy cannot be replaced.
+    @objc private func installUpdate() {
+        guard !model.busy else { return }
+        showSettings(.files)
+        model.updater.update()
+    }
     @objc private func openLink(_ sender:NSMenuItem) {
         if let url = sender.representedObject as? URL { NSWorkspace.shared.open(url) }
     }

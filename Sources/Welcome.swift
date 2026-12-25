@@ -42,7 +42,7 @@ extension DeckModel {
             hints.append(("왼쪽, 오른쪽에 배치",left.label + "   " + right.label))
         }
         if options.grab { hints.append(("창 옮기기","⌃⌥ 누른 채 드래그")) }
-        if prefs.guideEnabled { hints.append(("앱 단축키 보기","⌘ 길게 누르기")) }
+        if prefs.guideEnabled { hints.append(("앱 단축키 보기","왼쪽 ⌘ 길게 누르기")) }
         return hints
     }
 }

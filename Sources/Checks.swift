@@ -169,6 +169,21 @@ extension DachsDeck {
         let found = updates.badge == "새 버전 99.0.0" && updates.pendingVersion == "99.0.0"
         updates.checking = true
         check(idle && found && updates.badge == "다운로드 중","new version badge follows known version only")
+        updates.install()
+        check(!updates.installing && !updates.waitingForIdle,"nothing installs before an update is verified")
+        let quiet = DeckModel()
+        let free = quiet.restartsQuietly
+        quiet.paused = true
+        let paused = quiet.restartsQuietly
+        quiet.paused = false
+        quiet.excludedWindows = [UUID()]
+        let excluded = quiet.restartsQuietly
+        quiet.excludedWindows = []
+        quiet.session.aliases[UUID()] = "별명"
+        let named = quiet.restartsQuietly
+        quiet.session.aliases = [:]
+        quiet.busy = true
+        check(free && !paused && !excluded && !named && !quiet.restartsQuietly,"an automatic restart waits for what lasts until quitting")
         checkSwitching(check)
         checkRules(check)
         checkCommands(check)

@@ -30,8 +30,9 @@ struct ShortcutGroup: Equatable {
     }
 }
 
-// Only a fresh press of Command can start a hold. Releasing Shift after ⇧⌘,
+// Only a fresh press of the left Command can start a hold. Releasing Shift after ⇧⌘,
 // or keeping Command down after a shortcut, must not arm the timer again.
+// The right Command is left alone, because many people switch between Korean and English with it.
 final class ShortcutGuide {
     private let model: DeckModel
     private var monitor: Any?
@@ -70,6 +71,9 @@ final class ShortcutGuide {
     private static func commandAlone(_ flags:NSEvent.ModifierFlags) -> Bool {
         flags.intersection([.command,.shift,.option,.control,.function]) == .command
     }
+    private static func rightCommand(_ event:NSEvent) -> Bool {
+        event.keyCode == kVK_RightCommand || event.modifierFlags.rawValue & UInt(NX_DEVICERCMDKEYMASK) != 0
+    }
 
     // Only the guide's own input may be used to search. Other apps' events
     // remain interruptions and their key text is never inspected.
@@ -92,12 +96,12 @@ final class ShortcutGuide {
             // click while the other app still owns keyboard focus.
             if event.type == .leftMouseDown, let panel, event.window === panel { return }
             if event.type == .scrollWheel && panel != nil { return }
-            if event.type == .flagsChanged && (searching || Self.commandAlone(event.modifierFlags)) { return }
+            if event.type == .flagsChanged && (searching || (Self.commandAlone(event.modifierFlags) && !Self.rightCommand(event))) { return }
             cancel()
             return
         }
         guard event.type == .flagsChanged, Self.commandAlone(event.modifierFlags),
-              event.keyCode == kVK_Command || event.keyCode == kVK_RightCommand, allowed else { return }
+              event.keyCode == kVK_Command, !Self.rightCommand(event), allowed else { return }
         let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // Also catch keys handled by the system before reaching AppKit, such as ⌘Tab.
         let downs = CGEventSource.counterForEventType(.combinedSessionState,eventType:.keyDown)

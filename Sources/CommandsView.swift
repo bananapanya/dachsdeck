@@ -139,11 +139,11 @@ struct CommandsView: View {
         Binding(get:{ model.inputs[keyPath:field] },set:{ value in model.changeInputs { $0[keyPath:field] = value } })
     }
     private var guideMatches: Bool {
-        model.bindingMatches(query,title:"⌘ 길게 눌러 단축키 보기 현재 앱과 Mac 기본 단축키 검색 실행 커맨드",key:"⌘")
+        model.bindingMatches(query,title:"왼쪽 ⌘ 길게 눌러 단축키 보기 현재 앱과 Mac 기본 단축키 검색 실행 커맨드",key:"⌘")
     }
     private var shortcutGuide: some View {
         HStack(spacing:12) {
-            Toggle("⌘ 길게 눌러 단축키 보기",isOn:input(\.guideEnabled)).toggleStyle(.switch).controlSize(.small)
+            Toggle("왼쪽 ⌘ 길게 눌러 단축키 보기",isOn:input(\.guideEnabled)).toggleStyle(.switch).controlSize(.small)
             Text("앱 메뉴와 macOS 단축키 검색 및 실행")
                 .font(.system(size:12)).foregroundStyle(Color.muted)
             Spacer(minLength:0)
