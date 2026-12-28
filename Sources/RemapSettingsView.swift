@@ -11,7 +11,7 @@ struct RemapSettingsView: View {
                     Text("한영 전환 키").font(.system(size:15,weight:.semibold))
                     Spacer()
                     Picker("한영 전환 키",selection:Binding(get:{ options.hangul },set:{ key in
-                        model.changeInputs { $0.remap.hangul = key }
+                        model.changeInputs { $0.remap.choose(key) }
                     })) {
                         ForEach(HangulKey.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).labelsHidden().fixedSize()
@@ -90,7 +90,7 @@ struct RemapSettingsView: View {
     }
     private func add() {
         guard let pair = options.suggestion else { return }
-        model.changeInputs { $0.remap.pairs.append(pair) }
+        model.changeInputs { $0.remap.add(pair) }
     }
 
     private var needsSetup: Bool { options.enabled && options.hangul != .off && !model.demo && model.inputSourceKey == nil }
@@ -103,10 +103,11 @@ struct RemapSettingsView: View {
         return "누르면 macOS의 입력 소스 단축키(\(key.name))로 전환합니다. 이 키의 원래 기능은 쓸 수 없습니다."
     }
     private var warning: Bool {
-        !model.demo && options.enabled && (model.remapState == .karabiner || model.remapState == .failed)
+        !model.demo && (options.idle || options.enabled && (model.remapState == .karabiner || model.remapState == .failed))
     }
     private var state: String {
         if model.demo { return "예시 모드에서는 키가 바뀌지 않습니다." }
+        if options.idle { return "키 바꾸기가 꺼져 있어 고른 키가 동작하지 않습니다. 위의 ‘키 바꾸기 사용’을 켜세요." }
         if !options.enabled { return "키 바꾸기를 켜면 연결된 모든 키보드에 적용됩니다." }
         switch model.remapState {
         case .karabiner: return "Karabiner-Elements가 실행 중이라 쉬고 있습니다. Karabiner-Elements를 종료하면 바로 켜집니다."

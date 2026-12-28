@@ -62,6 +62,17 @@ struct RemapSettings: Equatable, Codable {
         var used = Set<RemapKey>()
         return (first + pairs).filter { $0.from != $0.to && used.insert($0.from).inserted }
     }
+    /// Choosing a key also turns remapping on. Otherwise the choice looks made but does nothing.
+    mutating func choose(_ key:HangulKey) {
+        hangul = key
+        if key != .off { enabled = true }
+    }
+    mutating func add(_ pair:KeyPair) {
+        pairs.append(pair)
+        enabled = true
+    }
+    /// Keys are chosen but the switch is off.
+    var idle: Bool { !enabled && (hangul != .off || !pairs.isEmpty) }
     func free(_ key:RemapKey) -> Bool { hangul.key != key && !pairs.contains { $0.from == key } }
     /// The next pair to offer. Caps Lock to Esc is the most common one.
     var suggestion: KeyPair? {

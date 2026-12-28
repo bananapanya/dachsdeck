@@ -16,6 +16,17 @@ enum RemapChecks {
         s.pairs = [KeyPair(from:caps,to:esc),KeyPair(from:esc,to:caps),KeyPair(from:f19,to:f19)]
         check(s.mappings(inputSource:nil).count == 2,"swap two keys and skip a key mapped to itself")
 
+        var fresh = RemapSettings()
+        check(!fresh.idle,"nothing to warn about before a key is chosen")
+        fresh.choose(.command)
+        check(fresh.mappings(inputSource:f19) == [KeyPair(from:.rightCommand,to:f19)],"choosing the switch key turns it on")
+        fresh.enabled = false
+        check(fresh.idle && fresh.mappings(inputSource:f19).isEmpty,"warn while a chosen key is switched off")
+        fresh.choose(.off)
+        check(!fresh.enabled && !fresh.idle,"choosing no key does not turn it on")
+        fresh.add(KeyPair(from:caps,to:esc))
+        check(fresh.mappings(inputSource:nil) == [KeyPair(from:caps,to:esc)],"adding a key turns it on")
+
         let keys = RemapKey.groups.flatMap(\.1)
         check(Set(keys.map(\.0)).count == keys.count && Set(keys.map(\.1)).count == keys.count,"every key and name is unique")
         check(RemapKey(0x3A).name == "F1" && RemapKey(0x45).name == "F12" && RemapKey(0x68).name == "F13" && RemapKey(0x6F).name == "F20","function key numbers")
