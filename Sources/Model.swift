@@ -96,6 +96,8 @@ final class DeckModel: ObservableObject {
     @Published var access = false
     @Published var permission = ControlPermission.current
     @Published var reach = ControlReach()
+    /// Input can only be changed on its way to other apps when every app is allowed.
+    var filtersInput: Bool { access && !reach.limited }
     @Published var rows = [WindowItem]()
     @Published var screens = [Display]()
     @Published var selected: UUID?
@@ -329,7 +331,7 @@ final class DeckModel: ObservableObject {
         guard reach != next else { return }
         let changed = reach.limited != next.limited
         reach = next
-        // A listener that was connected without full access may stay deaf, so connect all of them again.
+        // Listeners stay deaf while only some apps are allowed, and may stay so afterwards. Drop or connect them again.
         if changed { reconnect() }
     }
     func show(quick delta: Int = 0, preview: Bool = false, sameApp: Bool = false) {

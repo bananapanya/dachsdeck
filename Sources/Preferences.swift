@@ -259,7 +259,7 @@ struct SettingsView:View {
             } else if model.page == .rules {
                 KeyHint(key:"⌘ Z",name:"창 목록에서 자동 배치 되돌리기")
             } else if model.reach.limited {
-                Label("일부 앱만 허용됨 · " + ControlPermission.unsure,systemImage:"exclamationmark.triangle").foregroundStyle(Color.warm)
+                Label("일부 앱만 허용됨 · " + ControlPermission.stopped,systemImage:"exclamationmark.triangle").foregroundStyle(Color.warm)
             } else {
                 Label("권한 허용됨",systemImage:"checkmark.circle")
             }

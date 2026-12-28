@@ -84,8 +84,8 @@ private struct Intro: View {
                 Text(["macOS는 이 권한으로 할 수 있는 모든 일을 경고로 보여 줍니다.",
                       "DachsDeck은 창과 탭 전환, 창 배치, 앱 메뉴와 단축키 실행, 키·드래그·스크롤 처리에만 씁니다.",
                       "창과 탭의 제목은 저장하거나 밖으로 보내지 않습니다.",
-                      "‘앱 선택’을 누르면 고른 앱의 창만 다룹니다.",
-                      ControlPermission.unsure + "."].joined(separator:"\n"))
+                      "‘앱 선택’을 누르면 고른 앱의 창만 다루며, 각 앱을 ‘항상’으로 두어야 합니다.",
+                      "이때 " + ControlPermission.stopped + "."].joined(separator:"\n"))
                     .font(.system(size:12)).foregroundStyle(Color.muted).multilineTextAlignment(.center).lineSpacing(2)
                     .frame(width:560).padding(.bottom,20)
             }

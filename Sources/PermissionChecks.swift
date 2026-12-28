@@ -7,7 +7,7 @@ extension DachsDeck {
         check(names.map(\.perApp) == [false,false,false,false,true,true],"choosing apps starts with macOS 27.3")
         check(names[0].name == "손쉬운 사용" && names[1] == names[0] && names[2].name == "기기 제어 및 데이터 접근" &&
               names[3] == names[2] && names[4].name == "시스템 및 앱 보호 기능 오버라이드","permission is named as in System Settings")
-        check(names[3].steps.isEmpty && names[4].steps.count == 2,"explain the list only where macOS does not")
+        check(names[3].steps.isEmpty && names[4].steps.count == 3,"explain the list only where macOS does not")
         check(names[3].reminder(limited:false) == nil &&
               names[4].reminder(limited:false) != names[4].reminder(limited:true),"remind what to press next to System Settings")
         check(ControlReach.constant("kAXTrustedCheckOptionPrompt") as String? == "AXTrustedCheckOptionPrompt" &&
@@ -30,10 +30,11 @@ extension DachsDeck {
         m.access = true
         m.setReach(some); m.setReach(some); m.setReach(one)
         check(syncs == 1 && m.reach == one,"connect input again only when the reach changes")
+        check(m.access && !m.filtersInput,"input filters rest while only some apps are allowed")
         m.setReach(ControlReach())
-        check(syncs == 2,"connect input again once every app is allowed")
+        check(syncs == 2 && m.filtersInput,"connect input again once every app is allowed")
         m.setReach(some)
         m.setPermission(false)
-        check(m.reach == ControlReach() && m.page == .welcome,"withdrawing the permission clears what was allowed")
+        check(m.reach == ControlReach() && !m.filtersInput && m.page == .welcome,"withdrawing the permission clears what was allowed")
     }
 }

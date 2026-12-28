@@ -17,18 +17,20 @@ struct ControlPermission: Equatable {
         return ControlPermission(system.majorVersion,system.minorVersion)
     }()
 
-    /// These listen to input in every app, which choosing apps may not cover. Not tried on macOS 27.3 yet.
-    static let unsure = "⌃⌥ 드래그, 스크롤 방향, ⌘Tab 전환, ⌘ 길게 누르기는 동작하지 않을 수 있습니다"
+    /// These change input on its way to every app. With chosen apps macOS 27.3 still connects such a listener and calls
+    /// it enabled, but never passes it anything. Rectangle and Neru measured this. It was not tried here.
+    static let stopped = "⌃⌥ 드래그, 스크롤 방향, ⌘Tab 전환이 동작하지 않습니다"
 
     /// Shown on the first page. The list in System Settings starts empty and does not say what to do.
     var steps: [String] {
-        perApp ? ["열린 설정에서 목록 아래 ＋를 누르고 DachsDeck을 고릅니다","모든 앱의 창을 다루려면 ‘시스템 보호 기능 오버라이드’를 누릅니다"] : []
+        perApp ? ["열린 설정에서 목록 아래 ＋를 누르고 DachsDeck을 고릅니다","모든 앱의 창을 다루려면 ‘시스템 보호 기능 오버라이드’를 누릅니다",
+                  "각 항목에서 ‘확인’을 누르고 맨 아래 ‘허용’까지 누릅니다"] : []
     }
     /// Stays on screen next to System Settings. Older versions explain themselves there.
     func reminder(limited: Bool) -> String? {
         guard perApp else { return nil }
         return limited ? "DachsDeck 옆 ⓘ에서 앱을 추가하세요. 모두 허용하려면 －로 지운 뒤 ＋로 다시 추가하세요"
-            : "＋를 눌러 DachsDeck을 고르고 ‘시스템 보호 기능 오버라이드’를 허용하세요"
+            : "＋를 눌러 DachsDeck을 고르고 ‘시스템 보호 기능 오버라이드’를 누른 뒤 맨 아래 ‘허용’까지 누르세요"
     }
 }
 

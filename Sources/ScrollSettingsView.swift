@@ -30,7 +30,7 @@ struct ScrollSettingsView: View {
                     Text(help).foregroundStyle(Color.muted).font(.system(size:12))
                 }
                 Spacer()
-                if !model.access && !model.demo {
+                if !model.filtersInput && !model.demo {
                     PadButton("권한 설정 열기",solid:true,action:model.request) {
                         Text("권한 설정 열기").padding(.horizontal,14).frame(height:30)
                     }
@@ -47,8 +47,7 @@ struct ScrollSettingsView: View {
         if !options.enabled { return "기기별 설정을 켜면 선택한 방향이 적용됩니다." }
         if model.paused { return "일시 중지 상태입니다. 메뉴 막대에서 다시 켜세요." }
         if !model.access { return "권한을 허용하면 스크롤 방향 분리가 시작됩니다." }
-        // Scrolling that arrives here proves that it works after all.
-        if model.reach.limited && model.lastScroll == nil { return "일부 앱만 허용되어 스크롤 방향이 바뀌지 않을 수 있습니다." }
+        if model.reach.limited { return "일부 앱만 허용되어 스크롤 방향이 바뀌지 않습니다. 모든 앱을 허용하세요." }
         if !model.scrollActive { return "스크롤을 연결하지 못했습니다. 현재 macOS 방향 그대로 동작합니다." }
         return "스크롤하면 인식된 기기가 표시됩니다."
     }

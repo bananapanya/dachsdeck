@@ -294,7 +294,7 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return true
     }
     private func configureScrolling() {
-        scrollFilter.configure(model.prefs.scroll ?? ScrollSettings(),access:model.access && !testMode && !model.paused)
+        scrollFilter.configure(model.prefs.scroll ?? ScrollSettings(),access:model.filtersInput && !testMode && !model.paused)
         model.scrollActive = scrollFilter.active
     }
     /// Unlike the shortcuts, this needs no permission and keeps working while they are paused.
@@ -321,9 +321,9 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
         else { model.failedKeys = keys.install(access:model.access,prefs:model.prefs,library:model.savedSets,
                                                  yielding:rival != nil && !model.keysShared) }
         drag.stop()
-        if model.access && !model.paused && !testMode && (model.prefs.options ?? DeckOptions()).grab { _ = drag.start() }
+        if model.filtersInput && !model.paused && !testMode && (model.prefs.options ?? DeckOptions()).grab { _ = drag.start() }
         commandTab.stop()
-        if model.prefs.cycle == .command && !model.paused && model.access && !testMode && !commandTab.start() {
+        if model.prefs.cycle == .command && !model.paused && model.filtersInput && !testMode && !commandTab.start() {
             model.failedKeys.append(CycleKey.command.label)
         }
         item?.button?.sendAction(on:menuGestures ? [.leftMouseDown,.rightMouseUp] : [.leftMouseUp,.rightMouseUp])
@@ -434,6 +434,10 @@ final class DachsDeck: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let notice = line("새 버전 \(version) 설치 후 재시작",#selector(installUpdate))
             notice.isEnabled = !model.updater.installing
             notice.image = NSImage(systemSymbolName:"arrow.down.circle",accessibilityDescription:nil)
+            // Built with the macOS 27 SDK, menus leave out pictures unless told otherwise.
+            #if compiler(>=6.4)
+            if #available(macOS 27.0,*) { notice.preferredImageVisibility = .visible }
+            #endif
             menu.addItem(.separator())
         }
         func show(_ key:KeyChord?,on entry:NSMenuItem) {

@@ -168,6 +168,8 @@ final class ShortcutGuide {
             let events = key.events()
             guard !events.isEmpty else { model.toast("단축키 전송 실패"); return }
             for event in events { event.post(tap:.cghidEventTap) }
+            // macOS 27.3 drops keys for apps that were not chosen and reports nothing.
+            if model.reach.limited { model.toast("일부 앱만 허용되어 단축키가 전달되지 않았을 수 있습니다") }
         case .menu:
             let task = BlockOperation()
             task.addExecutionBlock { [weak self, weak task] in
